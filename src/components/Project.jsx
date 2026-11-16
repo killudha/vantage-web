@@ -121,7 +121,7 @@ const Project = ({
           const rawData = response.data.data || [];
           
           const formattedData = rawData.map((row, index) => {
-            const pmVal = row['Project Manager'] || row['PM'] || row['PIC'] || row['pic'] || 'AL GANTENG';
+            const projectManager = String(row.projectManager || '').trim() || 'AL GANTENG';
             const phaseVal = row['Phase'] || row['phase'] || 'Development';
             const baseStatus = row.computedStatus || row['Status'] || 'On Going';
             const condition = row.condition || 'On Track';
@@ -140,7 +140,8 @@ const Project = ({
               planEnd: String(row['Plan End'] || row['plannedEnd'] || '-'),
               actualStart: String(row['Actual Start'] || row['actualStart'] || '-'),
               actualEnd: String(row['Actual End'] || row['actualEnd'] || '-'),
-              pm: String(pmVal),
+              projectManager,
+              pm: projectManager,
               rawData: row 
             };
           });

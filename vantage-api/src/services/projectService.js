@@ -103,6 +103,8 @@ const processTask = (row) => {
 
     return {
         ...normalizedRow,
+        projectManager: getValue(row, 'Project Manager'),
+        pic: getValue(row, 'PIC') || 'Unassigned',
         computedStatus,
         condition,
         daysRemaining
@@ -139,7 +141,9 @@ const summarizeProjects = (tasks) => {
             task.computedStatus === 'Planning' && index > firstActiveIndex
         ) || (firstActiveIndex === -1 ? planningTasks[0] : null);
         const completedCount = completedTasks.length;
-        const firstTask = projectTasks[0];
+        const projectManager = projectTasks
+            .map((task) => getValue(task, 'Project Manager'))
+            .find(Boolean) || '';
         const conditionPriority = { 'On Track': 0, 'Due Soon': 1, Delayed: 2 };
         const condition = activeTasks.reduce((worstCondition, task) => {
             return conditionPriority[task.condition] > conditionPriority[worstCondition]
@@ -159,17 +163,65 @@ const summarizeProjects = (tasks) => {
                 completed: completedCount,
                 total: projectTasks.length
             },
-            projectManager: getValue(firstTask, 'Project Manager'),
-            type: getValue(firstTask, 'Commercial / Non Commercial?'),
-            priority: getValue(firstTask, 'Priority'),
-            highlight: getValue(firstTask, 'Highlight Project')
+            projectManager,
+            type: getValue(projectTasks[0], 'Commercial / Non Commercial?'),
+            priority: getValue(projectTasks[0], 'Priority'),
+            highlight: getValue(projectTasks[0], 'Highlight Project')
         };
     });
+};
+
+const calculateDashboardMetrics = (allTasks, filteredTasks = allTasks) => {
+    const projects = summarizeProjects(allTasks);
+    const filteredTasksByProject = new Map();
+
+    filteredTasks.forEach((task) => {
+        const projectName = getValue(task, 'Project Name');
+        if (!projectName) return;
+
+        const projectKey = projectName.toLowerCase();
+        if (!filteredTasksByProject.has(projectKey)) {
+            filteredTasksByProject.set(projectKey, []);
+        }
+        filteredTasksByProject.get(projectKey).push(task);
+    });
+
+    const metrics = {
+        planning: 0,
+        onGoing: 0,
+        delayed: 0,
+        dueSoon: 0,
+        completed: 0
+    };
+
+    projects.forEach((project) => {
+        const matchingTasks = filteredTasksByProject.get(project.projectName.toLowerCase());
+        if (!matchingTasks) return;
+
+        if (project.projectStatus === 'Planning') metrics.planning += 1;
+        if (project.projectStatus === 'On Going') metrics.onGoing += 1;
+        if (project.projectStatus === 'Completed') metrics.completed += 1;
+        if (matchingTasks.some((task) =>
+            task.computedStatus !== 'Completed' && task.condition === 'Delayed'
+        )) {
+            metrics.delayed += 1;
+        }
+        metrics.dueSoon += matchingTasks.filter((task) =>
+            task.computedStatus !== 'Completed' &&
+            task.condition === 'Due Soon' &&
+            task.daysRemaining !== null &&
+            task.daysRemaining >= 0 &&
+            task.daysRemaining <= 10
+        ).length;
+    });
+
+    return metrics;
 };
 
 module.exports = {
     getDaysDifference,
     parseDate,
     processTask,
-    summarizeProjects
+    summarizeProjects,
+    calculateDashboardMetrics
 };

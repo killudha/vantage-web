@@ -1,32 +1,67 @@
 const { fetchSheetData } = require('../services/sheetService');
-const { getDaysDifference, parseDate, processTask } = require('../services/projectService');
+const {
+    calculateDashboardMetrics,
+    getDaysDifference,
+    parseDate,
+    processTask
+} = require('../services/projectService');
 
 // In-Memory Cache Setup
 let cachedProjects = null;
-let lastFetchTime = 0;
-const CACHE_DURATION = 5 * 60 * 1000; // Cache berlaku 5 menit (300.000 ms)
+let lastFetchTime = null;
+let inFlightFetch = null;
+const CACHE_DURATION = 90 * 1000;
+const FORCE_REFRESH_MIN_INTERVAL = 5 * 1000;
 
-const getCachedProjects = async () => {
-    if (cachedProjects && (Date.now() - lastFetchTime < CACHE_DURATION)) {
+const fetchAndCacheProjects = () => {
+    if (inFlightFetch) return inFlightFetch;
+
+    inFlightFetch = Promise.resolve()
+        .then(() => fetchSheetData())
+        .then((fetchedData) => {
+            const filteredProjects = fetchedData.filter(row => {
+                const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
+                return projName && projName.toString().trim() !== '';
+            });
+            cachedProjects = filteredProjects;
+            lastFetchTime = Date.now();
+            return cachedProjects;
+        })
+        .finally(() => {
+            inFlightFetch = null;
+        });
+
+    return inFlightFetch;
+};
+
+const getCachedProjects = async ({ forceRefresh = false } = {}) => {
+    if (inFlightFetch) return inFlightFetch;
+
+    const cacheAge = lastFetchTime === null ? Infinity : Date.now() - lastFetchTime;
+    if (forceRefresh && cachedProjects && cacheAge < FORCE_REFRESH_MIN_INTERVAL) {
+        return cachedProjects;
+    }
+    if (!forceRefresh && cachedProjects && cacheAge < CACHE_DURATION) {
         return cachedProjects;
     }
 
-    const fetchedData = await fetchSheetData();
-    cachedProjects = fetchedData.filter(row => {
-        const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
-        return projName && projName.toString().trim() !== '';
-    });
-    lastFetchTime = Date.now();
-    return cachedProjects;
+    return fetchAndCacheProjects();
 };
+
+const getCachedProjectsFetchedAt = () => (
+    lastFetchTime === null ? null : new Date(lastFetchTime).toISOString()
+);
 
 const getProjects = async (req, res) => {
     try {
-        const rawProjects = await getCachedProjects();
+        const forceRefresh = typeof req.query.refresh === 'string' &&
+            req.query.refresh.toLowerCase() === 'true';
+        const rawProjects = await getCachedProjects({ forceRefresh });
 
         const { startDate, endDate, highlight } = req.query;
 
-        let processedProjects = rawProjects.map(processTask);
+        const allProcessedProjects = rawProjects.map(processTask);
+        let processedProjects = allProcessedProjects;
 
         // 6. Filter Rentang Tanggal[cite: 12]
         if (startDate && endDate) {
@@ -53,19 +88,13 @@ const getProjects = async (req, res) => {
             );
         }
 
-        // Kalkulasi Metrik[cite: 12]
-        const metrics = {
-            onGoing: processedProjects.filter(p => p.computedStatus === 'On Going').length,
-            planning: processedProjects.filter(p => p.computedStatus === 'Planning').length,
-            dueSoon: processedProjects.filter(p => p.condition === 'Due Soon').length,
-            delayed: processedProjects.filter(p => p.condition === 'Delayed').length,
-            completed: processedProjects.filter(p => p.computedStatus === 'Completed').length,
-        };
+        const metrics = calculateDashboardMetrics(allProcessedProjects, processedProjects);
 
         res.status(200).json({
             success: true,
             totalData: processedProjects.length,
             metrics: metrics,
+            fetchedAt: getCachedProjectsFetchedAt(),
             data: processedProjects
         });
 
@@ -75,4 +104,8 @@ const getProjects = async (req, res) => {
     }
 };
 
-module.exports = { getProjects, getCachedProjects };
+module.exports = {
+    getProjects,
+    getCachedProjects,
+    getCachedProjectsFetchedAt
+};

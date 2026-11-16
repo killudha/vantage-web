@@ -18,6 +18,7 @@ import {
 const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, project }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [projectManager, setProjectManager] = useState('');
   
   const [tasks, setTasks] = useState({
     planning: [],
@@ -29,12 +30,13 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
   const [popupTask, setPopupTask] = useState(null);
 
   const projectName = project?.projectName || project?.title || project?.rawData?.['Project Name'] || 'Project';
-  const projectPM = project?.pm || project?.rawData?.['PM'] || project?.rawData?.['Project Manager'] || 'AL GANTENG';
+  const projectPM = projectManager || 'PM NAME';
 
   useEffect(() => {
     const fetchProjectDetails = async () => {
       if (!project) return;
       setLoading(true);
+      setProjectManager('');
       
       const token = localStorage.getItem('vantage_token');
       if (!token) {
@@ -55,6 +57,10 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
             const currentProjName = String(projectName).trim().toLowerCase();
             return itemProjName === currentProjName;
           });
+          const projectManagerFromRows = projectTasks
+            .map(row => String(row.projectManager || '').trim())
+            .find(Boolean) || '';
+          setProjectManager(projectManagerFromRows);
 
           const mappedTasks = projectTasks.map((row, index) => {
             let phaseVal = row['Phase'] || row['phase'] || 'Back End';
@@ -89,6 +95,7 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
               computedStatus: String(row.computedStatus || row['Status'] || '').trim(),
               condition: String(row.condition || row['Condition'] || '').trim(),
               rawStatus: String(row.computedStatus || row['Status'] || '').toLowerCase(),
+              pic: getTaskPic(row.pic),
               task: String(taskVal || 'UAT')
             };
           });
@@ -298,9 +305,12 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
                 <button className="specs-modal-close-btn" onClick={() => setPopupTask(null)}>&times;</button>
               </div>
               <div className="specs-modal-body">
-                <strong>Task / Step:</strong> {popupTask.title}
-                <br /><br />
-                <strong>Remarks:</strong> {popupTask.desc}
+                <div className="specs-pic-section">
+                  <strong>PIC</strong>
+                  <span title={getTaskPic(popupTask.pic)}>{getTaskPic(popupTask.pic)}</span>
+                </div>
+                <p><strong>Task / Step:</strong> {popupTask.title}</p>
+                <p><strong>Remarks:</strong> {popupTask.desc}</p>
               </div>
             </div>
           </div>
@@ -311,15 +321,16 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
   );
 };
 
-const getShortTitle = (title) => {
-  if (!title) return '';
-  const words = title.trim().split(/\s+/);
-  if (words.length <= 3) return title;
-  return words.slice(0, 3).join(' ') + '...';
+const getTaskPic = (pic) => String(pic ?? '').trim() || 'Unassigned';
+
+const truncateText = (value, maxLength) => {
+  const text = String(value ?? '');
+  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
 };
 
 const TaskCard = ({ task, onOpenPopup }) => {
-  const shortTitle = getShortTitle(task.title);
+  const taskPic = getTaskPic(task.pic);
+  const remark = String(task.desc ?? '');
 
   return (
     <div className="kanban-task-card">
@@ -331,12 +342,15 @@ const TaskCard = ({ task, onOpenPopup }) => {
       <div className="task-card-body">
         <div className="red-accent-line"></div>
         <div className="task-main-content">
-          <h4 className="task-title" title={task.title}>{shortTitle}</h4>
-          
+          <h4 className="task-title">{task.title}</h4>
           <div className="task-desc-wrapper">
-            <p className="task-desc">
-              Remarks: {task.desc}
+            <p className="task-desc" title={remark}>
+              <strong>Remarks:</strong> {truncateText(remark, 60)}
             </p>
+          </div>
+          <div className="task-pic-section">
+            <span className="task-pic-label">PIC</span>
+            <span className="task-pic-value" title={taskPic}>{truncateText(taskPic, 24)}</span>
           </div>
 
           <button className="view-specs-btn" onClick={onOpenPopup}>

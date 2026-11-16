@@ -336,6 +336,52 @@ html, body, #root {
   font-weight: 500;
 }
 
+.dashboard-refresh-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 24px;
+  flex-wrap: wrap;
+}
+
+.last-updated {
+  color: #555555;
+  font-size: 11px;
+}
+
+.dashboard-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #33536D;
+  border-radius: 12px;
+  padding: 4px 9px;
+  background: #496D89;
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dashboard-refresh-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.dashboard-refresh-error {
+  color: #9b2c2c;
+  font-size: 11px;
+}
+
+.refresh-spinning {
+  animation: dashboard-refresh-spin 1s linear infinite;
+}
+
+@keyframes dashboard-refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
 .notification-bell-wrapper {
   position: relative;
 }
@@ -1037,21 +1083,24 @@ html, body, #root {
   }
 
   .header-right {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
+    flex-direction: column;
+    align-items: stretch;
     width: 100%;
   }
 
   .header-user-row {
-    order: 2;
+    align-self: flex-end;
   }
 
   .date-filter-pill {
-    order: 1;
-    flex: 1;
-    margin-right: 15px;
+    flex: 0 0 auto;
+    align-self: flex-start;
+    margin-right: 0;
     justify-content: space-between;
+  }
+
+  .dashboard-refresh-row {
+    justify-content: flex-start;
   }
 
   .date-input {

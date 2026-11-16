@@ -13,6 +13,7 @@ import {
   FiShield, 
   FiClock, 
   FiCheckSquare, 
+  FiRefreshCw,
   FiChevronsLeft,
   FiChevronsRight,
   FiLogOut,
@@ -83,6 +84,10 @@ const Dashboard = ({
   const [nonCommFilter, setNonCommFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshCooldownSeconds, setRefreshCooldownSeconds] = useState(0);
+  const [refreshError, setRefreshError] = useState('');
 
   // State Notifikasi
   const [showNotifications, setShowNotifications] = useState(false);
@@ -117,6 +122,11 @@ const Dashboard = ({
   const chatEndRef = useRef(null);
   const sendTimer = useRef(null);
   const navigationTimers = useRef(new Set());
+  const refreshInProgress = useRef(false);
+  const refreshCooldownUntil = useRef(0);
+  const refreshCooldownTimer = useRef(null);
+  const refreshErrorTimer = useRef(null);
+  const isMounted = useRef(true);
 
   const projectByName = new Map(
     allProjects.map((project) => [normalizeProjectName(project.projectName), project])
@@ -129,9 +139,15 @@ const Dashboard = ({
     navigationTimers.current.add(timerId);
   };
 
-  useEffect(() => () => {
-    if (sendTimer.current) clearTimeout(sendTimer.current);
-    navigationTimers.current.forEach((timerId) => clearTimeout(timerId));
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      if (sendTimer.current) clearTimeout(sendTimer.current);
+      navigationTimers.current.forEach((timerId) => clearTimeout(timerId));
+      if (refreshCooldownTimer.current) clearInterval(refreshCooldownTimer.current);
+      if (refreshErrorTimer.current) clearTimeout(refreshErrorTimer.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -243,25 +259,50 @@ const Dashboard = ({
     return 'GOOD EVENING';
   };
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      setLoading(true);
+  const generateNotificationsFromData = useCallback((dataList) => {
+    if (!dataList || dataList.length === 0) {
+      setNotifications([{ title: '✅ All Clear', desc: 'Tidak ada project yang terlambat atau mendekati deadline.' }]);
+      return;
+    }
+
+    const notifItems = buildProjectAlerts(dataList).slice(0, 4);
+
+    if (notifItems.length === 0) {
+      setNotifications([{ title: '✅ All Clear', desc: 'Tidak ada project yang terlambat atau mendekati deadline.' }]);
+      return;
+    }
+
+    setNotifications(notifItems);
+  }, []);
+
+  const loadDashboardData = useCallback(async ({ refresh = false, showPageLoading = true } = {}) => {
+      if (showPageLoading) setLoading(true);
       const token = localStorage.getItem('vantage_token');
       
       if (!token) {
         if (onLogout) onLogout();
+        if (showPageLoading) setLoading(false);
         return;
       }
 
       try {
         let url = `${API_URL}/api/projects`;
-        if (startDate && endDate) {
-          url += `?startDate=${startDate}&endDate=${endDate}`;
-        }
+        const params = new URLSearchParams();
+        if (startDate) params.set('startDate', startDate);
+        if (endDate) params.set('endDate', endDate);
+        if (refresh) params.set('refresh', 'true');
+        const query = params.toString();
+        if (query) url += `?${query}`;
         
         const response = await axios.get(url, {
           headers: { Authorization: `Bearer ${token}` }
         });
+
+        if (!response.data?.success) {
+          throw new Error(response.data?.message || 'Gagal memuat data proyek.');
+        }
+
+        if (refresh && !isMounted.current) return false;
 
         if (response.data?.success) {
           const rawData = response.data.data || [];
@@ -299,6 +340,7 @@ const Dashboard = ({
             ).toLowerCase().trim();
 
             const isNonComm = commColValue.includes('non');
+            const projectManager = String(row.projectManager || '').trim() || 'AL GANTENG';
 
             return {
               id: index,
@@ -311,7 +353,8 @@ const Dashboard = ({
               statusType: statusType,
               due: dueText,
               type: isNonComm ? 'non-commercial' : 'commercial',
-              pm: row['PM'] || row['PIC'] || 'AL GANTENG',
+              projectManager,
+              pm: projectManager,
               computedStatus: computed,
               condition: condition,
               daysRemaining: daysRem,
@@ -348,35 +391,62 @@ const Dashboard = ({
           setNonCommercialProjects(highlightOnly.filter(item => item.type === 'non-commercial'));
 
           generateNotificationsFromData(formattedData);
+          setLastUpdated(new Date());
+          setRefreshError('');
+          if (refreshErrorTimer.current) {
+            clearTimeout(refreshErrorTimer.current);
+            refreshErrorTimer.current = null;
+          }
         }
       } catch (err) {
         console.error('Gagal memuat data dari Backend:', err);
         if (err.response?.status === 401 && onLogout) {
           onLogout();
         }
+        if (refresh && isMounted.current) {
+          setRefreshError('Gagal memperbarui data. Coba lagi sebentar.');
+          if (refreshErrorTimer.current) clearTimeout(refreshErrorTimer.current);
+          refreshErrorTimer.current = setTimeout(() => {
+            setRefreshError('');
+            refreshErrorTimer.current = null;
+          }, 5000);
+        }
       } finally {
-        setLoading(false);
+        if (showPageLoading) setLoading(false);
       }
-    };
+  }, [startDate, endDate, onLogout, generateNotificationsFromData]);
 
-    fetchDashboardData();
-  }, [startDate, endDate, onLogout]);
+  const handleRefresh = async () => {
+    if (refreshInProgress.current || Date.now() < refreshCooldownUntil.current) return;
+    refreshInProgress.current = true;
+    setIsRefreshing(true);
 
-  const generateNotificationsFromData = (dataList) => {
-    if (!dataList || dataList.length === 0) {
-      setNotifications([{ title: '✅ All Clear', desc: 'Tidak ada project yang terlambat atau mendekati deadline.' }]);
-      return;
+    try {
+      await loadDashboardData({ refresh: true, showPageLoading: false });
+    } finally {
+      refreshInProgress.current = false;
+      if (isMounted.current) {
+        setIsRefreshing(false);
+        refreshCooldownUntil.current = Date.now() + 5000;
+        setRefreshCooldownSeconds(5);
+        if (refreshCooldownTimer.current) clearInterval(refreshCooldownTimer.current);
+        refreshCooldownTimer.current = setInterval(() => {
+          const remaining = Math.ceil((refreshCooldownUntil.current - Date.now()) / 1000);
+          if (remaining <= 0) {
+            clearInterval(refreshCooldownTimer.current);
+            refreshCooldownTimer.current = null;
+            setRefreshCooldownSeconds(0);
+          } else {
+            setRefreshCooldownSeconds(remaining);
+          }
+        }, 200);
+      }
     }
-
-    const notifItems = buildProjectAlerts(dataList).slice(0, 4);
-
-    if (notifItems.length === 0) {
-      setNotifications([{ title: '✅ All Clear', desc: 'Tidak ada project yang terlambat atau mendekati deadline.' }]);
-      return;
-    }
-
-    setNotifications(notifItems);
   };
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
 
   const getUniquePriorities = (projectList) => {
     const defaultPriorities = ['1', '2', '3'];
@@ -644,6 +714,21 @@ const Dashboard = ({
                   className="date-input"
                 />
               </div>
+              <div className="dashboard-refresh-row">
+                <span className="last-updated">
+                  Last Updated: {lastUpdated ? lastUpdated.toLocaleString() : 'Not yet'}
+                </span>
+                <button
+                  type="button"
+                  className="dashboard-refresh-btn"
+                  onClick={handleRefresh}
+                  disabled={isRefreshing || refreshCooldownSeconds > 0}
+                >
+                  <FiRefreshCw size={12} className={isRefreshing ? 'refresh-spinning' : ''} />
+                  {isRefreshing ? 'Refreshing...' : refreshCooldownSeconds > 0 ? `Refresh (${refreshCooldownSeconds}s)` : 'Refresh'}
+                </button>
+                {refreshError && <span className="dashboard-refresh-error" role="status">{refreshError}</span>}
+              </div>
             </div>
           </header>
 
@@ -682,7 +767,7 @@ const Dashboard = ({
 
             <div className="stat-card due-soon">
               <div className="stat-card-header">
-                <span className="stat-title">Due Soon (10 days)</span>
+                <span className="stat-title">Task Due Soon (10 days)</span>
                 <FiClock className="stat-icon" />
               </div>
               <div className="stat-card-body">
