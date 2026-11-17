@@ -13,11 +13,11 @@ let inFlightFetch = null;
 const CACHE_DURATION = 90 * 1000;
 const FORCE_REFRESH_MIN_INTERVAL = 5 * 1000;
 
-const fetchAndCacheProjects = () => {
+const fetchAndCacheProjects = ({ forceRefresh = false } = {}) => {
     if (inFlightFetch) return inFlightFetch;
 
     inFlightFetch = Promise.resolve()
-        .then(() => fetchSheetData())
+        .then(() => fetchSheetData({ forceRefresh }))
         .then((fetchedData) => {
             const filteredProjects = fetchedData.filter(row => {
                 const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
@@ -45,7 +45,7 @@ const getCachedProjects = async ({ forceRefresh = false } = {}) => {
         return cachedProjects;
     }
 
-    return fetchAndCacheProjects();
+    return fetchAndCacheProjects({ forceRefresh });
 };
 
 const getCachedProjectsFetchedAt = () => (

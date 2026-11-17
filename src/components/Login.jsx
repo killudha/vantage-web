@@ -39,7 +39,13 @@ const Login = () => {
                   window.location.href = '/'; 
               }
         } catch (err) {
-            setError(err.response?.data?.message || 'Login gagal. Periksa email atau password Anda.');
+            if (!err.response) {
+                setError('Tidak dapat terhubung ke server. Periksa koneksi Anda lalu coba lagi.');
+            } else if (err.response.status === 400 || err.response.status === 401) {
+                setError('Email atau password tidak valid.');
+            } else {
+                setError('Terjadi kesalahan pada server. Coba lagi nanti.');
+            }
         } finally {
             setIsLoading(false);
         }
@@ -56,7 +62,7 @@ const Login = () => {
         <form className="login-form" onSubmit={handleLogin}>
           
           {/* Menampilkan pesan error jika login ditolak API */}
-          {error && <p style={{ color: '#ff4d4f', textAlign: 'center', marginBottom: '15px', fontSize: '14px' }}>{error}</p>}
+          {error && <p role="alert" style={{ color: '#ff4d4f', textAlign: 'center', marginBottom: '15px', fontSize: '14px' }}>{error}</p>}
 
           <div className="input-field">
             <FiUser className="field-icon" />

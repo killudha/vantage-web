@@ -31,6 +31,7 @@ const DEFAULT_CHAT = [
 ];
 
 const OPEN_INTENT = /\b(buka|open|masuk ke|pergi ke|go to)\b/i;
+const REFRESH_TOOLTIP = 'Ambil data terbaru dari Google Sheets. Perubahan di Sheet bisa tertunda beberapa menit karena publikasi Google.';
 const normalizeProjectName = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const revealDuration = (text) => Math.min(900, Math.max(350, text.length * 10));
 
@@ -716,16 +717,24 @@ const Dashboard = ({
               </div>
               <div className="dashboard-refresh-row">
                 <span className="last-updated">
-                  Last Updated: {lastUpdated ? lastUpdated.toLocaleString() : 'Not yet'}
+                  Terakhir diperbarui: {lastUpdated ? (
+                    <time dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleString()}</time>
+                  ) : 'Belum pernah'}
                 </span>
                 <button
                   type="button"
                   className="dashboard-refresh-btn"
                   onClick={handleRefresh}
                   disabled={isRefreshing || refreshCooldownSeconds > 0}
+                  title={refreshCooldownSeconds > 0
+                    ? `Dapat digunakan lagi dalam ${refreshCooldownSeconds} detik.`
+                    : REFRESH_TOOLTIP}
+                  aria-label={REFRESH_TOOLTIP}
                 >
                   <FiRefreshCw size={12} className={isRefreshing ? 'refresh-spinning' : ''} />
-                  {isRefreshing ? 'Refreshing...' : refreshCooldownSeconds > 0 ? `Refresh (${refreshCooldownSeconds}s)` : 'Refresh'}
+                  {isRefreshing ? 'Memperbarui...' : refreshCooldownSeconds > 0
+                    ? `Tunggu ${refreshCooldownSeconds} detik`
+                    : 'Ambil data terbaru'}
                 </button>
                 {refreshError && <span className="dashboard-refresh-error" role="status">{refreshError}</span>}
               </div>

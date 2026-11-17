@@ -369,6 +369,11 @@ html, body, #root {
   opacity: 0.65;
 }
 
+.dashboard-refresh-btn:focus-visible {
+  outline: 3px solid #facc15;
+  outline-offset: 2px;
+}
+
 .dashboard-refresh-error {
   color: #9b2c2c;
   font-size: 11px;

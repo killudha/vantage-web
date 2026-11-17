@@ -193,8 +193,6 @@ const Project = ({
       const normalizedSelectedStatus = selectedStatus.toLowerCase();
       if (normalizedSelectedStatus === 'delayed' || normalizedSelectedStatus === 'due soon') {
         result = result.filter(item => item.condition.toLowerCase() === normalizedSelectedStatus);
-      } else if (normalizedSelectedStatus === 'on going') {
-        result = result.filter(item => ['on going', 'planning'].includes(item.baseStatus.toLowerCase()));
       } else {
         result = result.filter(item => item.baseStatus.toLowerCase() === normalizedSelectedStatus);
       }

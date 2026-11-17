@@ -15,7 +15,16 @@ const loginUser = async (req, res) => {
         });
 
         if (error) {
-            return res.status(401).json({ success: false, message: error.message });
+            const upstreamStatus = Number(error.status);
+            const isCredentialFailure = upstreamStatus >= 400 &&
+                upstreamStatus < 500 &&
+                upstreamStatus !== 429;
+            return res.status(isCredentialFailure ? 401 : 503).json({
+                success: false,
+                message: isCredentialFailure
+                    ? 'Email atau password tidak valid'
+                    : 'Terjadi kesalahan pada server otentikasi'
+            });
         }
 
         // 2. Ambil Displayname dari tabel 'users'
