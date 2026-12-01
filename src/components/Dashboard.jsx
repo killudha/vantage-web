@@ -18,7 +18,9 @@ import {
   FiChevronsRight,
   FiLogOut,
   FiSend,
-  FiTrash2
+  FiTrash2,
+  FiMoon,
+  FiSun
 } from 'react-icons/fi';
 
 const DEFAULT_CHAT = [
@@ -35,6 +37,40 @@ const REFRESH_TOOLTIP = 'Ambil data terbaru dari Google Sheets. Perubahan di She
 const normalizeProjectName = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const revealDuration = (text) => Math.min(900, Math.max(350, text.length * 10));
 
+const extractCurrentTaskStage = (row, effectiveStatus) => {
+  const candidateKeys = [
+    'Current Task',
+    'Task',
+    'Last Task',
+    'Latest Task',
+    'Stage',
+    'Phase',
+    'Milestone',
+    'Progress',
+    'Task Progress',
+    'Current Stage'
+  ];
+
+  for (const key of candidateKeys) {
+    const val = row?.[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '' && String(val).trim() !== '-') {
+      return String(val).trim();
+    }
+  }
+
+  const remarksVal = row?.['Remarks'] || row?.['Remark'] || '';
+  if (String(remarksVal).trim() && !/^https?:\/\//i.test(String(remarksVal).trim())) {
+    const cleanRemarks = String(remarksVal).trim();
+    return cleanRemarks.length > 68 ? `${cleanRemarks.slice(0, 65)}...` : cleanRemarks;
+  }
+
+  const statusLower = String(effectiveStatus || '').toLowerCase();
+  if (statusLower === 'completed') return 'Semua task selesai';
+  if (statusLower === 'delayed') return 'Tertunda — perlu update task';
+  if (statusLower === 'planning') return 'Tahap perencanaan task';
+  return 'Task sedang berjalan';
+};
+
 const Dashboard = ({ 
   onLogout, 
   activeTab = 'overview', 
@@ -46,6 +82,13 @@ const Dashboard = ({
   userAvatar,
   onUpdateProfile 
 }) => {
+  // Theme State (Siap Dark Mode)
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('vantage_theme') === 'dark');
+
+  useEffect(() => {
+    localStorage.setItem('vantage_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
   // State Modal Profile Edit
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editName, setEditName] = useState(userName);
@@ -168,7 +211,6 @@ const Dashboard = ({
     }
   };
 
-  // Fungsi Kirim Pesan via API Gemini Backend
   const handleSendChatMessage = async (text = chatInput) => {
     if (!text.trim() || isTyping) return;
 
@@ -339,7 +381,7 @@ const Dashboard = ({
             ).toLowerCase().trim();
 
             const isNonComm = commColValue.includes('non');
-            const projectManager = String(row.projectManager || '').trim() || 'AL GANTENG';
+            const taskProgressText = extractCurrentTaskStage(row, effectiveStatus);
 
             return {
               id: cleanId ? `${cleanId}_${index}` : `ROW_${index}`,
@@ -352,6 +394,7 @@ const Dashboard = ({
               status: effectiveStatus,
               baseStatus,
               condition,
+              taskProgress: taskProgressText,
               statusType, 
               due: dueText,
               type: isNonComm ? 'non-commercial' : 'commercial',
@@ -359,6 +402,8 @@ const Dashboard = ({
               rawData: row
             };
           });
+
+          setAllProjects(formattedData);
 
           const computedMetrics = {
             ongoing: formattedData.filter(item => item.status.toLowerCase() === 'on going' || item.status.toLowerCase() === 'planning').length,
@@ -449,8 +494,14 @@ const Dashboard = ({
     return nonCommFilter === 'all' ? true : item.priority === nonCommFilter;
   });
 
+  const allHighlightedProjects = [...commercialProjects, ...nonCommercialProjects];
+  const totalTrackedProjects = allProjects.length;
+
   return (
-    <div className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-theme={darkMode ? 'dark' : 'light'}
+    >
       {/* SIDEBAR NAVIGATION */}
       <aside className="sidebar">
         <div className="sidebar-top">
@@ -505,7 +556,6 @@ const Dashboard = ({
 
       {/* MAIN CONTENT AREA */}
       {activeTab === 'assistant' ? (
-        /* CHATBOT ASSISTANT VIEW */
         <main className="chatbot-page-container">
           <header className="chatbot-top-header">
             <div style={{ width: '0px' }}></div>
@@ -515,6 +565,16 @@ const Dashboard = ({
             </div>
 
             <div className="chatbot-header-right">
+              <button
+                type="button"
+                className="notification-bell"
+                onClick={() => setDarkMode((prev) => !prev)}
+                title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label="Toggle Theme"
+              >
+                {darkMode ? <FiSun className="bell-icon" /> : <FiMoon className="bell-icon" />}
+              </button>
+
               <div 
                 className="user-avatar" 
                 onClick={() => setIsProfileModalOpen(true)}
@@ -646,12 +706,61 @@ const Dashboard = ({
                   <span className="text-dark-blue">{getGreeting()} </span>
                   <span className="text-light-blue">{userName}</span>
                 </h1>
-                <p>Semoga harimu senin terus....</p>
               </div>
             </div>
 
             <div className="header-right">
+              <div className="date-filter-pill">
+                <input 
+                  type="date" 
+                  value={startDate} 
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="date-input"
+                />
+                <span className="date-separator">-</span>
+                <input 
+                  type="date" 
+                  value={endDate} 
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="date-input"
+                />
+              </div>
+
+              <div className="dashboard-refresh-row">
+                <span className="last-updated">
+                  {lastUpdated ? (
+                    <time dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleString()}</time>
+                  ) : 'Belum pernah'}
+                </span>
+                <button
+                  type="button"
+                  className="dashboard-refresh-btn"
+                  onClick={handleRefresh}
+                  disabled={isRefreshing || refreshCooldownSeconds > 0}
+                  title={refreshCooldownSeconds > 0
+                    ? `Dapat digunakan lagi dalam ${refreshCooldownSeconds} detik.`
+                    : REFRESH_TOOLTIP}
+                  aria-label={REFRESH_TOOLTIP}
+                >
+                  <FiRefreshCw size={12} className={isRefreshing ? 'refresh-spinning' : ''} />
+                  {isRefreshing ? 'Memperbarui...' : refreshCooldownSeconds > 0
+                    ? `Tunggu ${refreshCooldownSeconds} detik`
+                    : 'Ambil data terbaru'}
+                </button>
+                {refreshError && <span className="dashboard-refresh-error" role="status">{refreshError}</span>}
+              </div>
+
               <div className="header-user-row">
+                <button
+                  type="button"
+                  className="notification-bell"
+                  onClick={() => setDarkMode((prev) => !prev)}
+                  title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  aria-label="Toggle Theme"
+                >
+                  {darkMode ? <FiSun className="bell-icon" /> : <FiMoon className="bell-icon" />}
+                </button>
+
                 <div className="notification-bell-wrapper">
                   <div 
                     className="notification-bell" 
@@ -685,212 +794,231 @@ const Dashboard = ({
                   <img src={userAvatar} alt="User Profile" />
                 </div>
               </div>
-              
-              <div className="date-filter-pill">
-                <input 
-                  type="date" 
-                  value={startDate} 
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="date-input"
-                />
-                <span className="date-separator">-</span>
-                <input 
-                  type="date" 
-                  value={endDate} 
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="date-input"
-                />
-              </div>
-              <div className="dashboard-refresh-row">
-                <span className="last-updated">
-                  Terakhir diperbarui: {lastUpdated ? (
-                    <time dateTime={lastUpdated.toISOString()}>{lastUpdated.toLocaleString()}</time>
-                  ) : 'Belum pernah'}
-                </span>
-                <button
-                  type="button"
-                  className="dashboard-refresh-btn"
-                  onClick={handleRefresh}
-                  disabled={isRefreshing || refreshCooldownSeconds > 0}
-                  title={refreshCooldownSeconds > 0
-                    ? `Dapat digunakan lagi dalam ${refreshCooldownSeconds} detik.`
-                    : REFRESH_TOOLTIP}
-                  aria-label={REFRESH_TOOLTIP}
-                >
-                  <FiRefreshCw size={12} className={isRefreshing ? 'refresh-spinning' : ''} />
-                  {isRefreshing ? 'Memperbarui...' : refreshCooldownSeconds > 0
-                    ? `Tunggu ${refreshCooldownSeconds} detik`
-                    : 'Ambil data terbaru'}
-                </button>
-                {refreshError && <span className="dashboard-refresh-error" role="status">{refreshError}</span>}
-              </div>
             </div>
           </header>
 
-          <section className="stats-grid">
-            <div className="stat-card ongoing">
-              <div className="stat-card-header">
-                <span className="stat-title">On Going Project</span>
-                <FiShield className="stat-icon" />
+          {/* BAGIAN ATAS: 4 KARTU METRIK + VANTAGE SUMMARY DI KANAN */}
+          <section className="top-summary-grid">
+            <div className="stats-grid">
+              <div className="stat-card ongoing">
+                <div className="stat-card-top">
+                  <span className="stat-title">On Going Project</span>
+                  <div className="stat-icon-badge">
+                    <FiShield />
+                  </div>
+                </div>
+                <div className="stat-card-bottom">
+                  <span className="stat-value">{loading ? '...' : statsCount.ongoing}</span>
+                  <button 
+                    className="view-all-btn" 
+                    onClick={() => onNavigate && onNavigate('projects', 'On Going')}
+                  >
+                    View All
+                  </button>
+                </div>
               </div>
-              <div className="stat-card-body">
-                <span className="stat-value">{loading ? '...' : statsCount.ongoing}</span>
-                <button 
-                  className="view-all-btn" 
-                  onClick={() => onNavigate && onNavigate('projects', 'On Going')}
-                >
-                  View All
-                </button>
+
+              <div className="stat-card delayed">
+                <div className="stat-card-top">
+                  <span className="stat-title">Delayed Project</span>
+                  <div className="stat-icon-badge">
+                    <FiClock />
+                  </div>
+                </div>
+                <div className="stat-card-bottom">
+                  <span className="stat-value">{loading ? '...' : statsCount.delayed}</span>
+                  <button 
+                    className="view-all-btn" 
+                    onClick={() => onNavigate && onNavigate('projects', 'Delayed')}
+                  >
+                    View All
+                  </button>
+                </div>
+              </div>
+
+              <div className="stat-card due-soon">
+                <div className="stat-card-top">
+                  <span className="stat-title">Task Due Soon</span>
+                  <div className="stat-icon-badge">
+                    <FiClock />
+                  </div>
+                </div>
+                <div className="stat-card-bottom">
+                  <span className="stat-value">{loading ? '...' : statsCount.dueSoon}</span>
+                  <button 
+                    className="view-all-btn" 
+                    onClick={() => onNavigate && onNavigate('projects', 'Due Soon')}
+                  >
+                    View All
+                  </button>
+                </div>
+              </div>
+
+              <div className="stat-card completed">
+                <div className="stat-card-top">
+                  <span className="stat-title">Project Completed</span>
+                  <div className="stat-icon-badge">
+                    <FiCheckSquare />
+                  </div>
+                </div>
+                <div className="stat-card-bottom">
+                  <span className="stat-value">{loading ? '...' : statsCount.completed}</span>
+                  <button 
+                    className="view-all-btn" 
+                    onClick={() => onNavigate && onNavigate('projects', 'Completed')}
+                  >
+                    View All
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="stat-card delayed">
-              <div className="stat-card-header">
-                <span className="stat-title">Delayed Project</span>
-                <FiClock className="stat-icon" />
+            <div className="vantage-highlight-card">
+              <div className="vantage-highlight-top">
+                <span>VANTAGE SUMMARY</span>
+                <span>{allHighlightedProjects.length} Highlight</span>
               </div>
-              <div className="stat-card-body">
-                <span className="stat-value">{loading ? '...' : statsCount.delayed}</span>
-                <button 
-                  className="view-all-btn" 
-                  onClick={() => onNavigate && onNavigate('projects', 'Delayed')}
+              <div>
+                <div className="vantage-highlight-total">
+                  {loading ? '...' : totalTrackedProjects} Proyek
+                </div>
+                <p style={{ fontSize: '11.5px', opacity: 0.85, marginTop: '4px' }}>
+                </p>
+              </div>
+              <div className="vantage-highlight-actions">
+                <button
+                  type="button"
+                  className="vantage-mini-action-btn"
+                  onClick={() => onNavigate && onNavigate('projects', 'All Statuses')}
                 >
-                  View All
+                  Semua Proyek
                 </button>
-              </div>
-            </div>
-
-            <div className="stat-card due-soon">
-              <div className="stat-card-header">
-                <span className="stat-title">Task Due Soon (10 days)</span>
-                <FiClock className="stat-icon" />
-              </div>
-              <div className="stat-card-body">
-                <span className="stat-value">{loading ? '...' : statsCount.dueSoon}</span>
-                <button 
-                  className="view-all-btn" 
-                  onClick={() => onNavigate && onNavigate('projects', 'Due Soon')}
+                <button
+                  type="button"
+                  className="vantage-mini-action-btn"
+                  onClick={() => onNavigate && onNavigate('assistant')}
                 >
-                  View All
-                </button>
-              </div>
-            </div>
-
-            <div className="stat-card completed">
-              <div className="stat-card-header">
-                <span className="stat-title">Project Completed</span>
-                <FiCheckSquare className="stat-icon" />
-              </div>
-              <div className="stat-card-body">
-                <span className="stat-value">{loading ? '...' : statsCount.completed}</span>
-                <button 
-                  className="view-all-btn" 
-                  onClick={() => onNavigate && onNavigate('projects', 'Completed')}
-                >
-                  View All
+                  Tanya AI
                 </button>
               </div>
             </div>
           </section>
 
-          <section className="project-health-grid">
-            <div className="health-column">
-              <div className="column-header">
-                <span>Commercial Project Health (Highlight)</span>
-                <select 
-                  className="filter-select"
-                  value={commFilter}
-                  onChange={(e) => setCommFilter(e.target.value)}
-                >
-                  <option value="all">All</option>
-                  {getUniquePriorities(commercialProjects).map((prio, idx) => (
-                    <option key={idx} value={prio}>
-                      {prio}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="project-list">
-                {filteredCommercial.map((item) => (
-                  <div 
-                    className="project-item-card" 
-                    key={item.id}
-                    onClick={() => onSelectProject && onSelectProject(item)}
-                    style={{ cursor: 'pointer' }}
-                    title="Klik untuk melihat Detail Project"
-                  >
-                    <div className="project-info-left">
-                      <h3 className="project-name">{item.title}</h3>
-                      <div className="project-status-row">
-                        <span className={`status-dot ${item.statusType}`}></span>
-                        <span className="status-label">Status: {item.status}</span>
-                        {item.due && <span className="due-label">{item.due}</span>}
-                      </div>
-                    </div>
-
-                    <div className="project-info-right">
-                      <span className="priority-tag">{item.priority}</span>
-                      <div className="date-info">
-                        <span>Planned End: {item.plannedEnd}</span>
-                        <span>Actual End: {item.actualEnd}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {filteredCommercial.length === 0 && !loading && (
-                   <p style={{textAlign: 'center', marginTop: '20px', color: '#666'}}>Tidak ada project Highlight komersial.</p>
-                )}
+          {/* BAGIAN BAWAH: COMMERCIAL & NON COMMERCIAL FULL SAMPAI KANAN */}
+          <section className="surface-panel">
+            <div className="panel-header-row">
+              <div className="panel-header-center">
+                <h2 className="panel-title">Project Health Overview</h2>
               </div>
             </div>
 
-            <div className="health-column">
-              <div className="column-header">
-                <span>Non Commercial Project Health (Highlight)</span>
-                <select 
-                  className="filter-select"
-                  value={nonCommFilter}
-                  onChange={(e) => setNonCommFilter(e.target.value)}
-                >
-                  <option value="all">All</option>
-                  {getUniquePriorities(nonCommercialProjects).map((prio, idx) => (
-                    <option key={idx} value={prio}>
-                      {prio}
-                    </option>
+            <div className="project-health-grid">
+              <div className="health-column">
+                <div className="column-header">
+                  <span>Commercial (Highlight)</span>
+                  <select 
+                    className="filter-select"
+                    value={commFilter}
+                    onChange={(e) => setCommFilter(e.target.value)}
+                  >
+                    <option value="all">All</option>
+                    {getUniquePriorities(commercialProjects).map((prio, idx) => (
+                      <option key={idx} value={prio}>
+                        {prio}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="project-list">
+                  {filteredCommercial.map((item) => (
+                    <div 
+                      className="project-item-card" 
+                      key={item.id}
+                      onClick={() => onSelectProject && onSelectProject(item)}
+                      title="Klik untuk melihat Detail Project"
+                    >
+                      <div className="project-info-left">
+                        <h3 className="project-name">{item.title}</h3>
+                        <div className="project-status-row">
+                          <span className={`status-dot ${item.statusType}`}></span>
+                          <span className="status-label">Status: {item.status}</span>
+                          {item.due && <span className="due-label">{item.due}</span>}
+                        </div>
+                        <div className="project-task-stage">
+                          <span>Task: {item.taskProgress}</span>
+                        </div>
+                      </div>
+
+                      <div className="project-info-right">
+                        <span className="priority-tag">{item.priority}</span>
+                        <div className="date-info">
+                          <span>Plan End: {item.plannedEnd}</span>
+                          <span>Actual End: {item.actualEnd}</span>
+                        </div>
+                      </div>
+                    </div>
                   ))}
-                </select>
+                  {filteredCommercial.length === 0 && !loading && (
+                    <p style={{ textAlign: 'center', marginTop: '20px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                      Tidak ada project Highlight komersial.
+                    </p>
+                  )}
+                </div>
               </div>
 
-              <div className="project-list">
-                {filteredNonCommercial.map((item) => (
-                  <div 
-                    className="project-item-card" 
-                    key={item.id}
-                    onClick={() => onSelectProject && onSelectProject(item)}
-                    style={{ cursor: 'pointer' }}
-                    title="Klik untuk melihat Detail Project"
+              <div className="health-column">
+                <div className="column-header">
+                  <span>Non Commercial (Highlight)</span>
+                  <select 
+                    className="filter-select"
+                    value={nonCommFilter}
+                    onChange={(e) => setNonCommFilter(e.target.value)}
                   >
-                    <div className="project-info-left">
-                      <h3 className="project-name">{item.title}</h3>
-                      <div className="project-status-row">
-                        <span className={`status-dot ${item.statusType}`}></span>
-                        <span className="status-label">Status: {item.status}</span>
-                        {item.due && <span className="due-label">{item.due}</span>}
-                      </div>
-                    </div>
+                    <option value="all">All</option>
+                    {getUniquePriorities(nonCommercialProjects).map((prio, idx) => (
+                      <option key={idx} value={prio}>
+                        {prio}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                    <div className="project-info-right">
-                      <span className="priority-tag">{item.priority}</span>
-                      <div className="date-info">
-                        <span>Planned End: {item.plannedEnd}</span>
-                        <span>Actual End: {item.actualEnd}</span>
+                <div className="project-list">
+                  {filteredNonCommercial.map((item) => (
+                    <div 
+                      className="project-item-card" 
+                      key={item.id}
+                      onClick={() => onSelectProject && onSelectProject(item)}
+                      title="Klik untuk melihat Detail Project"
+                    >
+                      <div className="project-info-left">
+                        <h3 className="project-name">{item.title}</h3>
+                        <div className="project-status-row">
+                          <span className={`status-dot ${item.statusType}`}></span>
+                          <span className="status-label">Status: {item.status}</span>
+                          {item.due && <span className="due-label">{item.due}</span>}
+                        </div>
+                        <div className="project-task-stage">
+                          <span>Task: {item.taskProgress}</span>
+                        </div>
+                      </div>
+
+                      <div className="project-info-right">
+                        <span className="priority-tag">{item.priority}</span>
+                        <div className="date-info">
+                          <span>Plan End: {item.plannedEnd}</span>
+                          <span>Actual End: {item.actualEnd}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-                {filteredNonCommercial.length === 0 && !loading && (
-                   <p style={{textAlign: 'center', marginTop: '20px', color: '#666'}}>Tidak ada project Highlight non-komersial.</p>
-                )}
+                  ))}
+                  {filteredNonCommercial.length === 0 && !loading && (
+                    <p style={{ textAlign: 'center', marginTop: '20px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                      Tidak ada project Highlight non-komersial.
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           </section>

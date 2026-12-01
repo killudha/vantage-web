@@ -1,10 +1,4 @@
 const { fetchSheetData } = require('../services/sheetService');
-const {
-    calculateDashboardMetrics,
-    getDaysDifference,
-    parseDate,
-    processTask
-} = require('../services/projectService');
 
 // In-Memory Cache Setup
 let cachedProjects = null;
@@ -60,40 +54,11 @@ const getProjects = async (req, res) => {
                 const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
                 return projName && projName.toString().trim() !== '';
             });
-            cachedProjects = filteredProjects;
+
+            // 4. Simpan ke Memori Cache
+            cachedProjects = rawProjects;
             lastFetchTime = Date.now();
-            return cachedProjects;
-        })
-        .finally(() => {
-            inFlightFetch = null;
-        });
-
-    return inFlightFetch;
-};
-
-const getCachedProjects = async ({ forceRefresh = false } = {}) => {
-    if (inFlightFetch) return inFlightFetch;
-
-    const cacheAge = lastFetchTime === null ? Infinity : Date.now() - lastFetchTime;
-    if (forceRefresh && cachedProjects && cacheAge < FORCE_REFRESH_MIN_INTERVAL) {
-        return cachedProjects;
-    }
-    if (!forceRefresh && cachedProjects && cacheAge < CACHE_DURATION) {
-        return cachedProjects;
-    }
-
-    return fetchAndCacheProjects({ forceRefresh });
-};
-
-const getCachedProjectsFetchedAt = () => (
-    lastFetchTime === null ? null : new Date(lastFetchTime).toISOString()
-);
-
-const getProjects = async (req, res) => {
-    try {
-        const forceRefresh = typeof req.query.refresh === 'string' &&
-            req.query.refresh.toLowerCase() === 'true';
-        const rawProjects = await getCachedProjects({ forceRefresh });
+        }
 
         const { startDate, endDate, highlight } = req.query;
 
@@ -173,7 +138,6 @@ const getProjects = async (req, res) => {
             success: true,
             totalData: processedProjects.length,
             metrics: metrics,
-            fetchedAt: getCachedProjectsFetchedAt(),
             data: processedProjects
         });
 
@@ -183,8 +147,4 @@ const getProjects = async (req, res) => {
     }
 };
 
-module.exports = {
-    getProjects,
-    getCachedProjects,
-    getCachedProjectsFetchedAt
-};
+module.exports = { getProjects };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API_URL } from '../config.js';
 import '../styles/Dashboard.css';
@@ -10,11 +10,14 @@ import {
   FiSearch, 
   FiChevronsLeft,
   FiChevronsRight,
-  FiChevronLeft,
-  FiChevronRight,
   FiLogOut,
-  FiFilter,
-  FiRotateCcw
+  FiChevronDown,
+  FiMoreHorizontal,
+  FiRotateCcw,
+  FiMoon,
+  FiSun,
+  FiCalendar,
+  FiUser
 } from 'react-icons/fi';
 
 const Project = ({ 
@@ -27,8 +30,15 @@ const Project = ({
   initialStatusFilter = 'All Statuses',
   userName,
   userAvatar,
-  onUpdateProfile
+  onUpdateProfile 
 }) => {
+  // Sinkronisasi tema dengan Overview (localStorage)
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('vantage_theme') === 'dark');
+
+  useEffect(() => {
+    localStorage.setItem('vantage_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
   // State Modal Profile Edit
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editName, setEditName] = useState(userName);
@@ -74,14 +84,27 @@ const Project = ({
   const [selectedPhase, setSelectedPhase] = useState('All Phases');
   const [selectedStatus, setSelectedStatus] = useState(initialStatusFilter || 'All Statuses');
 
+  // Toggle tampilan List vs Cards (sesuai referensi gambar)
+  const [viewMode, setViewMode] = useState('list');
+  const [isDatePopoverOpen, setIsDatePopoverOpen] = useState(false);
+  const datePopoverRef = useRef(null);
+
   useEffect(() => {
     setSelectedStatus(initialStatusFilter || 'All Statuses');
   }, [initialStatusFilter]);
 
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (datePopoverRef.current && !datePopoverRef.current.contains(event.target)) {
+        setIsDatePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const itemsPerPage = viewMode === 'cards' ? 9 : 8;
 
   useEffect(() => {
     const fetchProjectData = async () => {
@@ -132,10 +155,12 @@ const Project = ({
               isDuplicateId,
               rowNumber: index + 1,
               projectName: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
+              title: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
               phase: String(phaseVal),
               status: String(statusVal),
               baseStatus: String(baseStatus),
               condition: String(condition),
+              priority: String(row['Priority'] ?? row['priority'] ?? '1'),
               planStart: String(row['Plan Start'] ?? row['plannedStart'] ?? '-'),
               planEnd: String(row['Plan End'] ?? row['plannedEnd'] ?? '-'),
               actualStart: String(row['Actual Start'] ?? row['actualStart'] ?? '-'),
@@ -249,6 +274,14 @@ const Project = ({
     }
   };
 
+  const hasActiveFilters =
+    selectedPhase !== 'All Phases' ||
+    selectedStatus !== 'All Statuses' ||
+    selectedPm !== 'All PM' ||
+    dateStart !== '' ||
+    dateEnd !== '' ||
+    searchQuery.trim() !== '';
+
   const handleResetFilter = () => {
     setSelectedPhase('All Phases');
     setSelectedStatus('All Statuses');
@@ -256,7 +289,26 @@ const Project = ({
     setDateStart('');
     setDateEnd('');
     setSearchQuery('');
-    setIsFilterOpen(false);
+    setIsDatePopoverOpen(false);
+  };
+
+  const getStatusBadgeMeta = (item) => {
+    const statusLower = String(item.status || '').toLowerCase();
+    const condLower = String(item.condition || '').toLowerCase();
+
+    if (statusLower === 'delayed') {
+      return { label: 'Delayed', variant: 'delayed' };
+    }
+    if (statusLower === 'completed') {
+      return { label: 'Completed', variant: 'completed' };
+    }
+    if (condLower === 'due soon') {
+      return { label: `${item.status} • Due Soon`, variant: 'due-soon' };
+    }
+    if (statusLower === 'planning') {
+      return { label: 'Planning', variant: 'planning' };
+    }
+    return { label: item.status || 'On Going', variant: 'ongoing' };
   };
 
   const getPaginationRange = () => {
@@ -291,7 +343,10 @@ const Project = ({
   };
 
   return (
-    <div className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-theme={darkMode ? 'dark' : 'light'}
+    >
       {/* SIDEBAR NAVIGATION */}
       <aside className="sidebar">
         <div className="sidebar-top">
@@ -344,15 +399,34 @@ const Project = ({
         </div>
       </aside>
 
+      {/* MAIN CONTENT: PROJECTS LIST */}
       <main className="project-page-container">
-        <header className="project-top-header">
-          <div style={{ width: '0px' }}></div>
-
-          <div className="project-title-pill">
-            <h1>PROJECTS</h1>
+        {/* TOP SEARCH & USER BAR (Menyesuaikan referensi gambar + Overview) */}
+        <header className="project-top-bar">
+          <div className="project-search-box">
+            <FiSearch className="project-search-icon" />
+            <input 
+              type="text" 
+              placeholder="Search ID, project name, phase, or PM..." 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="project-search-input"
+            />
           </div>
 
-          <div className="project-header-right">
+          <div className="project-top-user">
+            <button
+              type="button"
+              className="notification-bell"
+              onClick={() => setDarkMode((prev) => !prev)}
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label="Toggle Theme"
+            >
+              {darkMode ? <FiSun className="bell-icon" /> : <FiMoon className="bell-icon" />}
+            </button>
+
+            <span className="project-user-name">{userName}</span>
+
             <div 
               className="user-avatar" 
               onClick={() => setIsProfileModalOpen(true)}
@@ -364,213 +438,333 @@ const Project = ({
           </div>
         </header>
 
-        <section className="project-filter-bar">
-          <div className="filter-group">
-            <label>Date Start</label>
-            <div className="pill-input-wrapper">
-              <input 
-                type="date" 
-                value={dateStart} 
-                onChange={(e) => setDateStart(e.target.value)}
-                className="filter-pill-date"
-              />
-            </div>
+        {/* TITLE + INLINE FILTER PILLS + LIST/CARDS SWITCH */}
+        <section className="project-toolbar-row">
+          <div className="project-heading-group">
+            <h1 className="project-page-title">Projects</h1>
+            <span className="project-count-chip">
+              {loading ? '...' : `${filteredProjects.length} proyek`}
+            </span>
           </div>
 
-          <div className="filter-group">
-            <label>Date End</label>
-            <div className="pill-input-wrapper">
-              <input 
-                type="date" 
-                value={dateEnd} 
-                onChange={(e) => setDateEnd(e.target.value)}
-                className="filter-pill-date"
-              />
+          <div className="project-controls-group">
+            {/* Phase Filter Pill */}
+            <div className="pill-select-wrapper">
+              <select
+                aria-label="Filter Phase"
+                value={selectedPhase}
+                onChange={(e) => setSelectedPhase(e.target.value)}
+                className="pill-select-control"
+              >
+                <option value="All Phases">Phase</option>
+                {phaseList.map((ph, idx) => (
+                  <option key={idx} value={ph}>{ph}</option>
+                ))}
+              </select>
+              <FiChevronDown className="pill-select-chevron" />
+            </div>
+
+            {/* Date Range Popover Pill */}
+            <div className="date-popover-wrapper" ref={datePopoverRef}>
+              <button
+                type="button"
+                className={`pill-filter-btn ${(dateStart || dateEnd) ? 'is-filtered' : ''}`}
+                onClick={() => setIsDatePopoverOpen((prev) => !prev)}
+              >
+                <span>{(dateStart || dateEnd) ? 'Date (Active)' : 'Date'}</span>
+                <FiChevronDown size={14} />
+              </button>
+
+              {isDatePopoverOpen && (
+                <div className="date-range-popover">
+                  <div className="date-popover-field">
+                    <label>Plan Start (Dari)</label>
+                    <input
+                      type="date"
+                      value={dateStart}
+                      onChange={(e) => setDateStart(e.target.value)}
+                      className="popover-date-input"
+                    />
+                  </div>
+                  <div className="date-popover-field">
+                    <label>Plan End (Sampai)</label>
+                    <input
+                      type="date"
+                      value={dateEnd}
+                      onChange={(e) => setDateEnd(e.target.value)}
+                      className="popover-date-input"
+                    />
+                  </div>
+                  {(dateStart || dateEnd) && (
+                    <button
+                      type="button"
+                      className="popover-clear-date-btn"
+                      onClick={() => {
+                        setDateStart('');
+                        setDateEnd('');
+                      }}
+                    >
+                      Hapus Tanggal
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* PM Filter Pill */}
+            <div className="pill-select-wrapper">
+              <select
+                aria-label="Filter PM"
+                value={selectedPm}
+                onChange={(e) => setSelectedPm(e.target.value)}
+                className="pill-select-control"
+              >
+                <option value="All PM">PM</option>
+                {pmList.map((pmName, idx) => (
+                  <option key={idx} value={pmName}>{pmName}</option>
+                ))}
+              </select>
+              <FiChevronDown className="pill-select-chevron" />
+            </div>
+
+            {/* Status Filter Pill */}
+            <div className="pill-select-wrapper">
+              <select
+                aria-label="Filter Status"
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                className="pill-select-control"
+              >
+                <option value="All Statuses">Status</option>
+                {statusList.map((st, idx) => (
+                  <option key={idx} value={st}>{st}</option>
+                ))}
+              </select>
+              <FiChevronDown className="pill-select-chevron" />
+            </div>
+
+            {/* Reset Button bila ada filter aktif */}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="pill-reset-btn"
+                onClick={handleResetFilter}
+                title="Reset semua filter"
+              >
+                <FiRotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            )}
+
+            {/* Segmented Toggle: List / Cards */}
+            <div className="view-mode-switch" role="group" aria-label="View Mode">
+              <button
+                type="button"
+                className={`view-mode-btn ${viewMode === 'list' ? 'active' : ''}`}
+                onClick={() => setViewMode('list')}
+              >
+                List
+              </button>
+              <button
+                type="button"
+                className={`view-mode-btn ${viewMode === 'cards' ? 'active' : ''}`}
+                onClick={() => setViewMode('cards')}
+              >
+                Cards
+              </button>
             </div>
           </div>
+        </section>
 
-          <div className="filter-group" style={{ position: 'relative' }}>
-            <label>Filter</label>
-            <button 
-              type="button" 
-              className="filter-pill-button"
-              onClick={() => setIsFilterOpen(!isFilterOpen)}
-            >
-              <FiFilter style={{ marginRight: '6px' }} /> Advanced Filter ∨
-            </button>
+        {/* CONTENT AREA: LIST VIEW (SPACED ROWS) ATAU CARDS VIEW */}
+        {viewMode === 'list' ? (
+          <section className="spaced-list-wrapper">
+            {/* Header Bar */}
+            <div className="spaced-list-header">
+              <div className="col-id">ID</div>
+              <div className="col-project">Project Name</div>
+              <div className="col-phase">Phase</div>
+              <div className="col-schedule">Plan Schedule</div>
+              <div className="col-actual">Actual End</div>
+              <div className="col-pm">PM</div>
+              <div className="col-status">Status</div>
+              <div className="col-action" aria-hidden="true"></div>
+            </div>
 
-            {isFilterOpen && (
-              <div className="custom-filter-dropdown" style={{ padding: '12px', width: '240px', display: 'flex', flexDirection: 'column', gap: '10px', background: '#fff', position: 'absolute', top: '100%', left: 0, zIndex: 100, borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
-                
-                <div>
-                  <label style={{ fontSize: '11px', fontWeight: 'bold', color: '#555' }}>Phase</label>
-                  <select 
-                    value={selectedPhase}
-                    onChange={(e) => setSelectedPhase(e.target.value)}
-                    className="filter-pill-select"
-                    style={{ width: '100%', marginTop: '4px' }}
+            {/* Rows */}
+            <div className="spaced-list-body">
+              {loading ? (
+                <div className="spaced-empty-card">Memuat data project...</div>
+              ) : currentItems.length > 0 ? (
+                currentItems.map((item) => {
+                  const statusMeta = getStatusBadgeMeta(item);
+                  return (
+                    <div
+                      key={item.id}
+                      className="spaced-row-card"
+                      onClick={() => onSelectProject && onSelectProject(item)}
+                      title={
+                        item.isDuplicateId
+                          ? `ID ${item.sheetId} terdeteksi ganda! Klik untuk detail`
+                          : 'Klik untuk melihat Detail Project'
+                      }
+                    >
+                      <div className="col-id">
+                        <span className="row-id-text">{item.sheetId}</span>
+                        {item.isDuplicateId && (
+                          <span className="dup-badge">DUP</span>
+                        )}
+                      </div>
+
+                      <div className="col-project">
+                        <span className="row-project-title">{item.projectName}</span>
+                      </div>
+
+                      <div className="col-phase">
+                        <span className="row-phase-link">{item.phase}</span>
+                      </div>
+
+                      <div className="col-schedule">
+                        <span className="schedule-primary">{item.planStart}</span>
+                        <span className="schedule-secondary">s/d {item.planEnd}</span>
+                      </div>
+
+                      <div className="col-actual">
+                        <span>{item.actualEnd}</span>
+                      </div>
+
+                      <div className="col-pm">
+                        <span className="row-pm-text">{item.pm}</span>
+                      </div>
+
+                      <div className="col-status">
+                        <span className={`status-pill-badge ${statusMeta.variant}`}>
+                          <span>{statusMeta.label}</span>
+                          <FiChevronDown size={12} />
+                        </span>
+                      </div>
+
+                      <div className="col-action">
+                        <button
+                          type="button"
+                          className="row-more-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onSelectProject) onSelectProject(item);
+                          }}
+                          title="Lihat Detail Project"
+                          aria-label={`Detail ${item.projectName}`}
+                        >
+                          <FiMoreHorizontal size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="spaced-empty-card">Data project tidak ditemukan.</div>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* CARDS VIEW */
+          <section className="project-cards-grid">
+            {loading ? (
+              <div className="spaced-empty-card" style={{ gridColumn: '1 / -1' }}>
+                Memuat data project...
+              </div>
+            ) : currentItems.length > 0 ? (
+              currentItems.map((item) => {
+                const statusMeta = getStatusBadgeMeta(item);
+                return (
+                  <div
+                    key={item.id}
+                    className="project-grid-card"
+                    onClick={() => onSelectProject && onSelectProject(item)}
                   >
-                    <option value="All Phases">All Phases</option>
-                    {phaseList.map((ph, idx) => (
-                      <option key={idx} value={ph}>{ph}</option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="grid-card-top">
+                      <span className="grid-card-id">
+                        {item.sheetId}
+                        {item.isDuplicateId && <span className="dup-badge">DUP</span>}
+                      </span>
+                      <span className={`status-pill-badge ${statusMeta.variant}`}>
+                        {statusMeta.label}
+                      </span>
+                    </div>
 
-                <div>
-                  <label style={{ fontSize: '11px', fontWeight: 'bold', color: '#555' }}>Status</label>
-                  <select 
-                    value={selectedStatus}
-                    onChange={(e) => setSelectedStatus(e.target.value)}
-                    className="filter-pill-select"
-                    style={{ width: '100%', marginTop: '4px' }}
-                  >
-                    <option value="All Statuses">All Statuses</option>
-                    {statusList.map((st, idx) => (
-                      <option key={idx} value={st}>{st}</option>
-                    ))}
-                  </select>
-                </div>
+                    <h3 className="grid-card-title">{item.projectName}</h3>
 
-                <div>
-                  <label style={{ fontSize: '11px', fontWeight: 'bold', color: '#555' }}>PM</label>
-                  <select 
-                    value={selectedPm}
-                    onChange={(e) => setSelectedPm(e.target.value)}
-                    className="filter-pill-select"
-                    style={{ width: '100%', marginTop: '4px' }}
-                  >
-                    <option value="All PM">All PM</option>
-                    {pmList.map((pmName, idx) => (
-                      <option key={idx} value={pmName}>{pmName}</option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="grid-card-meta">
+                      <span className="grid-card-phase">{item.phase}</span>
+                      <span className="grid-card-pm">
+                        <FiUser size={12} /> {item.pm}
+                      </span>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetFilter}
-                  style={{
-                    backgroundColor: '#ef4444',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    padding: '6px 10px',
-                    fontSize: '11px',
-                    fontWeight: 'bold',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px',
-                    marginTop: '4px'
-                  }}
-                >
-                  <FiRotateCcw size={12} /> Reset Filter
-                </button>
-
+                    <div className="grid-card-footer">
+                      <div className="grid-card-dates">
+                        <FiCalendar size={12} />
+                        <span>{item.planStart} — {item.planEnd}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="row-more-btn small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectProject) onSelectProject(item);
+                        }}
+                        title="Lihat Detail"
+                      >
+                        <FiMoreHorizontal size={15} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="spaced-empty-card" style={{ gridColumn: '1 / -1' }}>
+                Data project tidak ditemukan.
               </div>
             )}
-          </div>
+          </section>
+        )}
 
-          <div className="filter-group search-group">
-            <label style={{ visibility: 'hidden' }}>Search</label>
-            <div className="search-pill-wrapper">
-              <FiSearch className="search-icon" />
-              <input 
-                type="text" 
-                placeholder="Search ID or project..." 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="search-pill-input"
-              />
-            </div>
-          </div>
-        </section>
-
-        <section className="project-table-container">
-          <table className="project-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Project Name</th>
-                <th>Phase</th>
-                <th>Status</th>
-                <th>Plan Start</th>
-                <th>Plan End</th>
-                <th>Actual Start</th>
-                <th>Actual End</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="8" className="table-loading">Memuat data project...</td>
-                </tr>
-              ) : currentItems.length > 0 ? (
-                currentItems.map((item) => (
-                  <tr 
-                    key={item.id} 
-                    onClick={() => onSelectProject && onSelectProject(item)}
-                    style={{ cursor: 'pointer' }}
-                    title={item.isDuplicateId ? `ID ${item.sheetId} terdeteksi ganda! Klik untuk detail` : 'Klik untuk melihat Detail Project'}
-                  >
-                    <td className="font-semibold">
-                      {item.sheetId}
-                      {item.isDuplicateId && (
-                        <span style={{ marginLeft: '6px', fontSize: '11px', color: '#dc2626', fontWeight: 'bold' }}>
-                          (DUP)
-                        </span>
-                      )}
-                    </td>
-                    <td className="font-semibold">{item.projectName}</td>
-                    <td>{item.phase}</td>
-                    <td>{item.status}</td>
-                    <td>{item.planStart}</td>
-                    <td>{item.planEnd}</td>
-                    <td>{item.actualStart}</td>
-                    <td>{item.actualEnd}</td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="8" className="table-empty">Data tidak ditemukan.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
-
+        {/* PAGINATION TENGAH BAWAH (Sesuai Referensi Gambar) */}
         <footer className="project-pagination">
           <button 
-            className="page-nav-btn" 
+            type="button"
+            className="page-nav-text" 
             onClick={() => handlePageChange(currentPage - 1)}
             disabled={currentPage === 1}
           >
-            <FiChevronLeft />
+            Previous
           </button>
 
-          {getPaginationRange().map((page, idx) => {
-            if (page === '...') {
-              return <span key={`dots-${idx}`} className="pagination-dots">...</span>;
-            }
-            return (
-              <button 
-                key={page}
-                className={`page-num-btn ${currentPage === page ? 'active' : ''}`}
-                onClick={() => handlePageChange(page)}
-              >
-                {page}
-              </button>
-            );
-          })}
+          <div className="page-numbers-row">
+            {getPaginationRange().map((page, idx) => {
+              if (page === '...') {
+                return <span key={`dots-${idx}`} className="pagination-dots">...</span>;
+              }
+              return (
+                <button 
+                  type="button"
+                  key={page}
+                  className={`page-num-btn ${currentPage === page ? 'active' : ''}`}
+                  onClick={() => handlePageChange(page)}
+                >
+                  {page}
+                </button>
+              );
+            })}
+          </div>
 
           <button 
-            className="page-next-text" 
+            type="button"
+            className="page-nav-text" 
             onClick={() => handlePageChange(currentPage + 1)}
             disabled={currentPage === totalPages}
           >
-            Next <FiChevronRight />
+            Next
           </button>
         </footer>
       </main>
