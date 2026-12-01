@@ -94,7 +94,7 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Project Banner & PM Row */
+/* Project Button & PM Row */
 .detail-project-meta-bar {
   display: flex;
   align-items: center;
@@ -104,22 +104,31 @@
   flex-shrink: 0;
 }
 
-.project-name-banner {
+.project-name-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   background: linear-gradient(135deg, var(--vantage-blue) 0%, var(--vantage-navy) 100%);
   color: #ffffff;
   border-radius: 16px;
   padding: 10px 22px;
   cursor: pointer;
+  font-family: inherit;
   box-shadow: var(--shadow-card);
-  transition: transform 0.16s ease, box-shadow 0.18s ease;
+  transition: transform 0.16s ease, box-shadow 0.18s ease, filter 0.16s ease;
 }
 
-.project-name-banner:hover {
+.project-name-btn:hover {
   transform: translateY(-1px);
   box-shadow: var(--shadow-card-hover);
+  filter: brightness(1.05);
 }
 
-.project-name-banner h2 {
+.project-name-btn:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.project-name-btn h2 {
   color: #ffffff;
   font-size: 19px;
   font-weight: 800;
@@ -155,7 +164,7 @@
   color: var(--text-primary);
 }
 
-/* Kanban Board Layout ala Referensi */
+/* Kanban Board Layout */
 .kanban-board-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

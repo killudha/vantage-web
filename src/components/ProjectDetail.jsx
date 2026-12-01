@@ -188,6 +188,7 @@ const ProjectDetail = ({
     setPopupTask(task);
   };
 
+  // Satu-satunya tombol back di halaman ini
   const handleBack = () => {
     if (onBack) onBack();
     else if (onNavigate) onNavigate('projects');
@@ -295,13 +296,13 @@ const ProjectDetail = ({
         </header>
 
         <div className="detail-project-meta-bar">
-          <div
-            className="project-name-banner"
-            onClick={() => onNavigate && onNavigate('projects')}
-            title="Klik untuk kembali ke daftar proyek"
+          <button
+            type="button"
+            className="project-name-btn"
+            title={`Proyek: ${projectName}`}
           >
             <h2>{projectName}</h2>
-          </div>
+          </button>
 
           <div className="pm-info-pill">
             <span className="pm-label">PM</span>
@@ -338,9 +339,9 @@ const ProjectDetail = ({
                       <button
                         type="button"
                         className="column-icon-btn"
-                        onClick={() => handleBack()}
-                        title="Kembali ke daftar proyek"
-                        aria-label="Opsi kolom"
+                        onClick={() => toggleColumnCollapse(col.key)}
+                        title={`Opsi kolom ${col.label}`}
+                        aria-label={`Opsi kolom ${col.label}`}
                       >
                         <FiMoreHorizontal size={15} />
                       </button>
