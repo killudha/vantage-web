@@ -1,18 +1,19 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import { API_URL } from '../config.js';
 import { buildProjectAlerts } from '../utils/projectAlerts.js';
 import '../styles/Dashboard.css';
+import '../styles/ChatbotWidget.css';
 import '../styles/Chatbotanimations.css';
 import { RevealText, TypingDots } from './ChatParts';
-import { 
-  FiGrid, 
-  FiFolder, 
+import {
+  FiGrid,
+  FiFolder,
   FiMessageSquare,
-  FiBell, 
-  FiShield, 
-  FiClock, 
-  FiCheckSquare, 
+  FiBell,
+  FiShield,
+  FiClock,
+  FiCheckSquare,
   FiRefreshCw,
   FiChevronsLeft,
   FiChevronsRight,
@@ -20,18 +21,23 @@ import {
   FiSend,
   FiTrash2,
   FiMoon,
-  FiSun
+  FiSun,
+  FiPlus,
+  FiChevronDown,
+  FiX
 } from 'react-icons/fi';
 
 const DEFAULT_CHAT = [
   {
     id: 1,
     sender: 'bot',
-    text: 'Halo! Saya Vantage AI Assistant. Saya siap membantu memberikan informasi seluruh proyek yang ada di website ini. Mau cek proyek apa?',
-    time: '15.30'
+    text: 'Halo! Saya Vantage AI Assistant. Pilih prompt di bawah atau tanyakan apa saja mengenai status, jadwal, dan detail proyek.',
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
   }
 ];
 
+const CHAT_STORAGE_KEY = 'vantage_ai_chat_sessions_v2';
+const MAX_CHAT_CHARS = 2000;
 const OPEN_INTENT = /\b(buka|open|masuk ke|pergi ke|go to)\b/i;
 const REFRESH_TOOLTIP = 'Ambil data terbaru dari Google Sheets. Perubahan di Sheet bisa tertunda beberapa menit karena publikasi Google.';
 const normalizeProjectName = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -71,18 +77,18 @@ const extractCurrentTaskStage = (row, effectiveStatus) => {
   return 'Task sedang berjalan';
 };
 
-const Dashboard = ({ 
-  onLogout, 
-  activeTab = 'overview', 
-  onNavigate, 
+const Dashboard = ({
+  onLogout,
+  activeTab = 'overview',
+  onNavigate,
   onSelectProject,
   sidebarCollapsed,
   onToggleSidebar,
   userName,
   userAvatar,
-  onUpdateProfile 
+  onUpdateProfile
 }) => {
-  // Theme State (Siap Dark Mode)
+  // Theme State (Dark / Light Mode)
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('vantage_theme') === 'dark');
 
   useEffect(() => {
@@ -122,7 +128,7 @@ const Dashboard = ({
   const [commercialProjects, setCommercialProjects] = useState([]);
   const [nonCommercialProjects, setNonCommercialProjects] = useState([]);
   const [loading, setLoading] = useState(true);
-  
+
   // State filter priority & tanggal
   const [commFilter, setCommFilter] = useState('all');
   const [nonCommFilter, setNonCommFilter] = useState('all');
@@ -145,12 +151,13 @@ const Dashboard = ({
     completed: 0
   });
 
-  // State Chatbot Assistant + LocalStorage Persistence
+  // State Chatbot Assistant + Riwayat Pertanyaan
   const [chatMessages, setChatMessages] = useState(() => {
-    const savedChat = localStorage.getItem('vantage_chat_history');
+    const savedChat = localStorage.getItem(CHAT_STORAGE_KEY);
     if (savedChat) {
       try {
-        return JSON.parse(savedChat);
+        const parsed = JSON.parse(savedChat);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       } catch (err) {
         console.error('Gagal membaca riwayat chat:', err);
       }
@@ -159,11 +166,16 @@ const Dashboard = ({
   });
 
   const [chatInput, setChatInput] = useState('');
+  const [selectedSource, setSelectedSource] = useState('All Sources');
+  const [isHistoryOpen, setIsHistoryOpen] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [sendAnimating, setSendAnimating] = useState(false);
   const [allProjects, setAllProjects] = useState([]);
   const [newMessageIds, setNewMessageIds] = useState(() => new Set());
+
   const chatEndRef = useRef(null);
+  const messageRowRefs = useRef(new Map());
+  const chatInputRef = useRef(null);
   const sendTimer = useRef(null);
   const navigationTimers = useRef(new Set());
   const refreshInProgress = useRef(false);
@@ -172,9 +184,31 @@ const Dashboard = ({
   const refreshErrorTimer = useRef(null);
   const isMounted = useRef(true);
 
-  const projectByName = new Map(
-    allProjects.map((project) => [normalizeProjectName(project.projectName), project])
+  const projectByName = useMemo(
+    () => new Map(allProjects.map((project) => [normalizeProjectName(project.projectName), project])),
+    [allProjects]
   );
+
+  // Daftar pertanyaan yang pernah diajukan user untuk panel Riwayat
+  const questionHistory = useMemo(() => {
+    return chatMessages
+      .filter((msg) => msg.sender === 'user')
+      .map((msg, idx) => ({
+        id: msg.id,
+        number: idx + 1,
+        text: msg.text,
+        time: msg.time,
+        source: msg.source || 'All Sources'
+      }));
+  }, [chatMessages]);
+
+  const handleJumpToMessage = (msgId) => {
+    const el = messageRowRefs.current.get(msgId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
   const scheduleNavigation = (project) => {
     const timerId = setTimeout(() => {
       navigationTimers.current.delete(timerId);
@@ -195,7 +229,7 @@ const Dashboard = ({
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('vantage_chat_history', JSON.stringify(chatMessages));
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages.slice(-80)));
   }, [chatMessages]);
 
   useEffect(() => {
@@ -205,36 +239,67 @@ const Dashboard = ({
   }, [chatMessages, isTyping, activeTab]);
 
   const handleClearChat = () => {
-    if (window.confirm('Yakin mau menghapus seluruh riwayat chat?')) {
-      setChatMessages(DEFAULT_CHAT);
-      localStorage.removeItem('vantage_chat_history');
+    if (window.confirm('Yakin mau menghapus seluruh riwayat pertanyaan & chat?')) {
+      const fresh = [
+        {
+          id: Date.now(),
+          sender: 'bot',
+          text: 'Halo! Saya Vantage AI Assistant. Pilih prompt di bawah atau tanyakan apa saja mengenai status, jadwal, dan detail proyek.',
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
+        }
+      ];
+      setChatMessages(fresh);
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(fresh));
     }
   };
 
-  const handleSendChatMessage = async (text = chatInput) => {
-    if (!text.trim() || isTyping) return;
+  const handleNewChat = () => {
+    const fresh = [
+      {
+        id: Date.now(),
+        sender: 'bot',
+        text: 'Sesi percakapan baru dimulai. Mau cek status atau detail proyek apa?',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
+      }
+    ];
+    setChatMessages(fresh);
+    setChatInput('');
+  };
 
-    const userQuery = text.trim();
+  const handleSendChatMessage = async (text = chatInput) => {
+    const trimmed = String(text || '').trim().slice(0, MAX_CHAT_CHARS);
+    if (!trimmed || isTyping) return;
+
     const currentTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.');
     const userMessageId = Date.now();
+    const activeSource = selectedSource;
 
     const userMsg = {
       id: userMessageId,
       sender: 'user',
-      text: userQuery,
-      time: currentTime
+      text: trimmed,
+      time: currentTime,
+      source: activeSource
     };
 
     setNewMessageIds((previous) => new Set(previous).add(userMessageId));
     setChatMessages((prev) => [...prev, userMsg]);
     setChatInput('');
     setIsTyping(true);
+
     if (sendTimer.current) clearTimeout(sendTimer.current);
     setSendAnimating(true);
     sendTimer.current = setTimeout(() => setSendAnimating(false), 600);
 
-    const normalizedQuery = normalizeProjectName(userQuery);
-    const mentionedProjects = allProjects
+    const normalizedQuery = normalizeProjectName(trimmed);
+    const scopedList = allProjects.filter((p) => {
+      if (activeSource === 'Commercial') return p.type === 'commercial';
+      if (activeSource === 'Non-Commercial') return p.type === 'non-commercial';
+      if (activeSource === 'Delayed Only') return p.statusType === 'delayed';
+      return true;
+    });
+
+    const mentionedProjects = scopedList
       .filter((project) => {
         const name = normalizeProjectName(project.projectName);
         return name.length >= 3 && normalizedQuery.includes(name);
@@ -247,14 +312,19 @@ const Dashboard = ({
         );
       })
       .slice(0, 4);
-    const shouldAutoOpen = OPEN_INTENT.test(userQuery) && mentionedProjects.length === 1;
+
+    const shouldAutoOpen = OPEN_INTENT.test(trimmed) && mentionedProjects.length === 1;
+
+    // Kirim konteks source ke backend jika dipilih selain All Sources
+    const payloadMessage =
+      activeSource !== 'All Sources' ? `[Filter: ${activeSource}] ${trimmed}` : trimmed;
 
     try {
       const token = localStorage.getItem('vantage_token');
-      
+
       const response = await axios.post(
         `${API_URL}/api/chat`,
-        { message: userQuery },
+        { message: payloadMessage, source: activeSource },
         { headers: { Authorization: `Bearer ${token}` } }
       );
 
@@ -276,18 +346,19 @@ const Dashboard = ({
       if (shouldAutoOpen) scheduleNavigation(mentionedProjects[0]);
     } catch (error) {
       console.error('Error memanggil API Chat:', error);
-      
+
       const errorMsg = {
         id: userMessageId + 1,
         sender: 'bot',
         text: 'Maaf, gagal terhubung ke server AI. Pastikan server backend kamu (node server.js) sudah menyala.',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
       };
-      
+
       setNewMessageIds((previous) => new Set(previous).add(errorMsg.id));
       setChatMessages((prev) => [...prev, errorMsg]);
     } finally {
       setIsTyping(false);
+      if (chatInputRef.current) chatInputRef.current.focus();
     }
   };
 
@@ -319,133 +390,133 @@ const Dashboard = ({
   }, []);
 
   const loadDashboardData = useCallback(async ({ refresh = false, showPageLoading = true } = {}) => {
-      if (showPageLoading) setLoading(true);
-      const token = localStorage.getItem('vantage_token');
-      
-      if (!token) {
-        if (onLogout) onLogout();
-        if (showPageLoading) setLoading(false);
-        return;
+    if (showPageLoading) setLoading(true);
+    const token = localStorage.getItem('vantage_token');
+
+    if (!token) {
+      if (onLogout) onLogout();
+      if (showPageLoading) setLoading(false);
+      return;
+    }
+
+    try {
+      let url = `${API_URL}/api/projects`;
+      const params = new URLSearchParams();
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
+      if (refresh) params.set('refresh', 'true');
+      const query = params.toString();
+      if (query) url += `?${query}`;
+
+      const response = await axios.get(url, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (!response.data?.success) {
+        throw new Error(response.data?.message || 'Gagal memuat data proyek.');
       }
 
-      try {
-        let url = `${API_URL}/api/projects`;
-        const params = new URLSearchParams();
-        if (startDate) params.set('startDate', startDate);
-        if (endDate) params.set('endDate', endDate);
-        if (refresh) params.set('refresh', 'true');
-        const query = params.toString();
-        if (query) url += `?${query}`;
-        
-        const response = await axios.get(url, {
-          headers: { Authorization: `Bearer ${token}` }
+      if (refresh && !isMounted.current) return false;
+
+      if (response.data?.success) {
+        const rawData = response.data.data || [];
+
+        const formattedData = rawData.map((row, index) => {
+          const rawId = row['ID'] || row['id'] || '';
+          const cleanId = String(rawId).trim();
+          const baseStatus = row.computedStatus || row['Status'] || 'On Going';
+          const condition = row.condition || 'On Track';
+          const effectiveStatus = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
+          const effectiveStatusLower = String(effectiveStatus).toLowerCase();
+          const conditionLower = String(condition).toLowerCase();
+
+          let statusType = 'ongoing-yellow';
+          let dueText = null;
+          const daysRem = row.daysRemaining !== undefined && row.daysRemaining !== null ? Number(row.daysRemaining) : null;
+
+          if (effectiveStatusLower === 'delayed' || conditionLower === 'delayed') {
+            statusType = 'delayed';
+            dueText = (daysRem !== null && daysRem < 0) ? `Delayed for ${Math.abs(daysRem)} days` : 'Delayed';
+          } else if (effectiveStatusLower === 'completed') {
+            statusType = 'completed';
+          } else if (conditionLower === 'due soon' || (daysRem !== null && daysRem >= 0 && daysRem <= 10)) {
+            statusType = 'ongoing-orange';
+            dueText = daysRem !== null ? `${daysRem} Days Remaining` : 'Due Soon';
+          }
+
+          const commColValue = String(
+            row['Commercial / Non Commercial?'] ||
+            row['Commercial / Non Commercial'] ||
+            row['Category'] ||
+            row['Type'] || ''
+          ).toLowerCase().trim();
+
+          const isNonComm = commColValue.includes('non');
+          const taskProgressText = extractCurrentTaskStage(row, effectiveStatus);
+
+          return {
+            id: cleanId ? `${cleanId}_${index}` : `ROW_${index}`,
+            sheetId: cleanId || '-',
+            projectName: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
+            title: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
+            priority: String(row['Priority'] ?? row['priority'] ?? '1'),
+            plannedEnd: row['Plan End'] || row['Planned End'] || '28/09/2026',
+            actualEnd: row['Actual End'] || '-',
+            status: effectiveStatus,
+            baseStatus,
+            condition,
+            taskProgress: taskProgressText,
+            statusType,
+            due: dueText,
+            type: isNonComm ? 'non-commercial' : 'commercial',
+            pm: row['Project Manager'] || row['PM'] || row['PIC'] || 'AL GANTENG',
+            rawData: row
+          };
         });
 
-        if (!response.data?.success) {
-          throw new Error(response.data?.message || 'Gagal memuat data proyek.');
+        setAllProjects(formattedData);
+
+        const computedMetrics = {
+          ongoing: formattedData.filter(item => item.status.toLowerCase() === 'on going' || item.status.toLowerCase() === 'planning').length,
+          delayed: formattedData.filter(item => item.status.toLowerCase() === 'delayed' || item.condition.toLowerCase() === 'delayed').length,
+          dueSoon: formattedData.filter(item => item.condition.toLowerCase() === 'due soon').length,
+          completed: formattedData.filter(item => item.status.toLowerCase() === 'completed').length
+        };
+
+        setStatsCount(computedMetrics);
+
+        const highlightOnly = formattedData.filter(item => {
+          const highlightValue = item.rawData['Highlight Project'] || '';
+          return highlightValue.toString().toLowerCase() === 'yes';
+        });
+
+        setCommercialProjects(highlightOnly.filter(item => item.type === 'commercial'));
+        setNonCommercialProjects(highlightOnly.filter(item => item.type === 'non-commercial'));
+
+        generateNotificationsFromData(formattedData);
+        setLastUpdated(new Date());
+        setRefreshError('');
+        if (refreshErrorTimer.current) {
+          clearTimeout(refreshErrorTimer.current);
+          refreshErrorTimer.current = null;
         }
-
-        if (refresh && !isMounted.current) return false;
-
-        if (response.data?.success) {
-          const rawData = response.data.data || [];
-          
-          const formattedData = rawData.map((row, index) => {
-            const rawId = row['ID'] || row['id'] || '';
-            const cleanId = String(rawId).trim();
-            const baseStatus = row.computedStatus || row['Status'] || 'On Going';
-            const condition = row.condition || 'On Track';
-            const effectiveStatus = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
-            const effectiveStatusLower = String(effectiveStatus).toLowerCase();
-            const conditionLower = String(condition).toLowerCase();
-
-            let statusType = 'ongoing-yellow';
-            let dueText = null;
-            const daysRem = row.daysRemaining !== undefined && row.daysRemaining !== null ? Number(row.daysRemaining) : null;
-
-            if (effectiveStatusLower === 'delayed' || conditionLower === 'delayed') {
-              statusType = 'delayed';
-              dueText = (daysRem !== null && daysRem < 0) ? `Delayed for ${Math.abs(daysRem)} days` : 'Delayed';
-            } else if (effectiveStatusLower === 'completed') {
-              statusType = 'completed';
-            } else if (conditionLower === 'due soon' || (daysRem !== null && daysRem >= 0 && daysRem <= 10)) {
-              statusType = 'ongoing-orange';
-              dueText = daysRem !== null ? `${daysRem} Days Remaining` : 'Due Soon';
-            }
-
-            const commColValue = String(
-              row['Commercial / Non Commercial?'] || 
-              row['Commercial / Non Commercial'] || 
-              row['Category'] || 
-              row['Type'] || ''
-            ).toLowerCase().trim();
-
-            const isNonComm = commColValue.includes('non');
-            const taskProgressText = extractCurrentTaskStage(row, effectiveStatus);
-
-            return {
-              id: cleanId ? `${cleanId}_${index}` : `ROW_${index}`,
-              sheetId: cleanId || '-',
-              projectName: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
-              title: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
-              priority: String(row['Priority'] ?? row['priority'] ?? '1'),
-              plannedEnd: row['Plan End'] || row['Planned End'] || '28/09/2026',
-              actualEnd: row['Actual End'] || '-', 
-              status: effectiveStatus,
-              baseStatus,
-              condition,
-              taskProgress: taskProgressText,
-              statusType, 
-              due: dueText,
-              type: isNonComm ? 'non-commercial' : 'commercial',
-              pm: row['Project Manager'] || row['PM'] || row['PIC'] || 'AL GANTENG',
-              rawData: row
-            };
-          });
-
-          setAllProjects(formattedData);
-
-          const computedMetrics = {
-            ongoing: formattedData.filter(item => item.status.toLowerCase() === 'on going' || item.status.toLowerCase() === 'planning').length,
-            delayed: formattedData.filter(item => item.status.toLowerCase() === 'delayed' || item.condition.toLowerCase() === 'delayed').length,
-            dueSoon: formattedData.filter(item => item.condition.toLowerCase() === 'due soon').length,
-            completed: formattedData.filter(item => item.status.toLowerCase() === 'completed').length
-          };
-
-          setStatsCount(computedMetrics);
-
-          const highlightOnly = formattedData.filter(item => {
-            const highlightValue = item.rawData['Highlight Project'] || '';
-            return highlightValue.toString().toLowerCase() === 'yes';
-          });
-
-          setCommercialProjects(highlightOnly.filter(item => item.type === 'commercial'));
-          setNonCommercialProjects(highlightOnly.filter(item => item.type === 'non-commercial'));
-
-          generateNotificationsFromData(formattedData);
-          setLastUpdated(new Date());
-          setRefreshError('');
-          if (refreshErrorTimer.current) {
-            clearTimeout(refreshErrorTimer.current);
-            refreshErrorTimer.current = null;
-          }
-        }
-      } catch (err) {
-        console.error('Gagal memuat data dari Backend:', err);
-        if (err.response?.status === 401 && onLogout) {
-          onLogout();
-        }
-        if (refresh && isMounted.current) {
-          setRefreshError('Gagal memperbarui data. Coba lagi sebentar.');
-          if (refreshErrorTimer.current) clearTimeout(refreshErrorTimer.current);
-          refreshErrorTimer.current = setTimeout(() => {
-            setRefreshError('');
-            refreshErrorTimer.current = null;
-          }, 5000);
-        }
-      } finally {
-        if (showPageLoading) setLoading(false);
       }
+    } catch (err) {
+      console.error('Gagal memuat data dari Backend:', err);
+      if (err.response?.status === 401 && onLogout) {
+        onLogout();
+      }
+      if (refresh && isMounted.current) {
+        setRefreshError('Gagal memperbarui data. Coba lagi sebentar.');
+        if (refreshErrorTimer.current) clearTimeout(refreshErrorTimer.current);
+        refreshErrorTimer.current = setTimeout(() => {
+          setRefreshError('');
+          refreshErrorTimer.current = null;
+        }, 5000);
+      }
+    } finally {
+      if (showPageLoading) setLoading(false);
+    }
   }, [startDate, endDate, onLogout, generateNotificationsFromData]);
 
   const handleRefresh = async () => {
@@ -497,6 +568,14 @@ const Dashboard = ({
   const allHighlightedProjects = [...commercialProjects, ...nonCommercialProjects];
   const totalTrackedProjects = allProjects.length;
 
+  const isFreshConversation = chatMessages.length === 1 && !isTyping;
+  const promptChips = [
+    'Daftar proyek',
+    'Proyek yang delayed',
+    'Ringkasan status proyek saat ini',
+    ...(allProjects[0] ? [`Detail proyek ${allProjects[0].projectName}`] : [])
+  ];
+
   return (
     <div
       className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
@@ -509,8 +588,8 @@ const Dashboard = ({
             <div className="sidebar-logo-circle">
               <span className="sidebar-logo-text">VANTAGE</span>
             </div>
-            <button 
-              className="sidebar-collapse-btn-small" 
+            <button
+              className="sidebar-collapse-btn-small"
               onClick={onToggleSidebar}
               aria-label="Toggle Sidebar"
             >
@@ -521,7 +600,7 @@ const Dashboard = ({
         </div>
 
         <nav className="sidebar-menu">
-          <button 
+          <button
             className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('overview')}
           >
@@ -529,7 +608,7 @@ const Dashboard = ({
             <span className="menu-text">Overview</span>
           </button>
 
-          <button 
+          <button
             className={`menu-item ${activeTab === 'projects' || activeTab === 'detail' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('projects', 'All Statuses')}
           >
@@ -537,7 +616,7 @@ const Dashboard = ({
             <span className="menu-text">Projects List</span>
           </button>
 
-          <button 
+          <button
             className={`menu-item ${activeTab === 'assistant' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('assistant')}
           >
@@ -557,14 +636,47 @@ const Dashboard = ({
       {/* MAIN CONTENT AREA */}
       {activeTab === 'assistant' ? (
         <main className="chatbot-page-container">
-          <header className="chatbot-top-header">
-            <div style={{ width: '0px' }}></div>
-
-            <div className="chatbot-title-pill">
-              <h1>VANTAGE ASSISTANT</h1>
+          {/* Top Bar AI Assistant */}
+          <header className="chatbot-top-bar">
+            <div className="chatbot-brand-meta">
+              <div className="chatbot-brand-badge">VANTAGE AI</div>
+              <span className="chatbot-status-pill">● Online</span>
+              <span className="chatbot-history-count">
+                {questionHistory.length} riwayat pertanyaan
+              </span>
             </div>
 
-            <div className="chatbot-header-right">
+            <div className="chatbot-top-actions">
+              <button
+                type="button"
+                className={`chatbot-toolbar-btn ${isHistoryOpen ? 'active' : ''}`}
+                onClick={() => setIsHistoryOpen((prev) => !prev)}
+                title="Tampilkan / Sembunyikan Riwayat Pertanyaan"
+              >
+                <FiClock size={14} />
+                <span>Riwayat ({questionHistory.length})</span>
+              </button>
+
+              <button
+                type="button"
+                className="chatbot-toolbar-btn"
+                onClick={handleNewChat}
+                title="Mulai Percakapan Baru"
+              >
+                <FiPlus size={14} />
+                <span>New Chat</span>
+              </button>
+
+              <button
+                type="button"
+                className="chatbot-toolbar-btn danger"
+                onClick={handleClearChat}
+                title="Hapus Riwayat Chat"
+              >
+                <FiTrash2 size={14} />
+                <span>Clear</span>
+              </button>
+
               <button
                 type="button"
                 className="notification-bell"
@@ -575,125 +687,204 @@ const Dashboard = ({
                 {darkMode ? <FiSun className="bell-icon" /> : <FiMoon className="bell-icon" />}
               </button>
 
-              <div 
-                className="user-avatar" 
+              <div
+                className="chatbot-user-chip"
                 onClick={() => setIsProfileModalOpen(true)}
                 style={{ cursor: 'pointer' }}
                 title="Klik untuk Edit Profil"
               >
+                <span>{userName}</span>
                 <img src={userAvatar} alt="User Profile" />
               </div>
             </div>
           </header>
 
-          <div className="chatbot-card">
-            <div className="chatbot-card-header">
-              <div>
-                <h3>Vantage Assistant</h3>
-                <span className="chatbot-status-online">● Online</span>
-              </div>
-              <button 
-                className="chatbot-clear-btn" 
-                onClick={handleClearChat}
-                title="Hapus Riwayat Chat"
-              >
-                <FiTrash2 size={18} />
-              </button>
-            </div>
+          {/* Workspace: Chat Card + Panel Riwayat Pertanyaan */}
+          <div className={`chatbot-workspace ${isHistoryOpen ? 'with-history' : 'full-width'}`}>
+            <section className="chatbot-card">
+              <div className="chatbot-message-body">
+                {isFreshConversation && (
+                  <div className="ai-welcome-hero">
+                    <div className="ai-welcome-icon" aria-hidden="true">
+                      <FiMessageSquare size={22} />
+                    </div>
+                    <h1 className="ai-welcome-title">Talk Data to Vantage AI</h1>
+                    <p className="ai-welcome-subtitle">
+                      Pilih prompt di bawah atau tanyakan langsung mengenai proyek, status delayed, dan jadwal.
+                    </p>
 
-            <div className="chatbot-message-body">
-              {chatMessages.map((msg) => {
-                const isNew = newMessageIds.has(msg.id);
-                const isBot = msg.sender === 'bot';
-                const projects = (msg.projectNames || [])
-                  .map((name) => projectByName.get(normalizeProjectName(name)))
-                  .filter(Boolean);
-
-                return (
-                  <div key={msg.id} className={`chat-message-row ${msg.sender}`}>
-                    <div className={`chat-bubble ${msg.sender}${isNew ? ' vantage-anim' : ''}`}>
-                      <p>
-                        {isBot ? (
-                          <RevealText text={msg.text} animate={isNew} onProgress={scrollWhileRevealing} />
-                        ) : (
-                          msg.text
-                        )}
-                      </p>
-
-                      {isBot && onSelectProject && projects.length > 0 && (
-                        <div
-                          className="vantage-actions"
-                          style={isNew ? { animationDelay: `${revealDuration(msg.text) + 100}ms` } : undefined}
+                    <div className="ai-prompt-grid">
+                      {promptChips.map((suggestion, index) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          className="vantage-chip"
+                          style={{ animationDelay: `${index * 80}ms` }}
+                          onClick={() => handleSendChatMessage(suggestion)}
                         >
-                          {projects.map((project) => (
-                            <button
-                              key={normalizeProjectName(project.projectName)}
-                              type="button"
-                              className="vantage-open-btn"
-                              onClick={() => onSelectProject(project)}
-                            >
-                              Buka detail: {project.projectName}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      <span className="chat-time">{msg.time}</span>
+                          {suggestion}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                );
-              })}
+                )}
 
-              {isTyping && (
-                <div className="chat-message-row bot">
-                  <div className="chat-bubble bot vantage-anim">
-                    <TypingDots />
+                {chatMessages.map((msg) => {
+                  const isNew = newMessageIds.has(msg.id);
+                  const isBot = msg.sender === 'bot';
+                  const projects = (msg.projectNames || [])
+                    .map((name) => projectByName.get(normalizeProjectName(name)))
+                    .filter(Boolean);
+
+                  return (
+                    <div
+                      key={msg.id}
+                      ref={(el) => {
+                        if (el) messageRowRefs.current.set(msg.id, el);
+                        else messageRowRefs.current.delete(msg.id);
+                      }}
+                      className={`chat-message-row ${msg.sender}`}
+                    >
+                      <div className={`chat-bubble ${msg.sender}${isNew ? ' vantage-anim' : ''}`}>
+                        {!isBot && msg.source && msg.source !== 'All Sources' && (
+                          <span className="chat-source-tag">{msg.source}</span>
+                        )}
+                        <p>
+                          {isBot ? (
+                            <RevealText text={msg.text} animate={isNew} onProgress={scrollWhileRevealing} />
+                          ) : (
+                            msg.text
+                          )}
+                        </p>
+
+                        {isBot && onSelectProject && projects.length > 0 && (
+                          <div
+                            className="vantage-actions"
+                            style={isNew ? { animationDelay: `${revealDuration(msg.text) + 100}ms` } : undefined}
+                          >
+                            {projects.map((project) => (
+                              <button
+                                key={normalizeProjectName(project.projectName)}
+                                type="button"
+                                className="vantage-open-btn"
+                                onClick={() => onSelectProject(project)}
+                              >
+                                Buka detail: {project.projectName}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <span className="chat-time">{msg.time}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {isTyping && (
+                  <div className="chat-message-row bot">
+                    <div className="chat-bubble bot vantage-anim">
+                      <TypingDots />
+                    </div>
+                  </div>
+                )}
+
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Composer Box ala Referensi */}
+              <div className="chatbot-input-area">
+                <div className="ai-composer-box">
+                  <input
+                    ref={chatInputRef}
+                    type="text"
+                    placeholder="Ask AI a question about projects, status, or schedule..."
+                    value={chatInput}
+                    maxLength={MAX_CHAT_CHARS}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSendChatMessage()}
+                    className="ai-composer-input"
+                  />
+
+                  <div className="ai-composer-bottom">
+                    <div className="ai-source-pill">
+                      <select
+                        aria-label="Select source"
+                        value={selectedSource}
+                        onChange={(e) => setSelectedSource(e.target.value)}
+                        className="ai-source-select"
+                      >
+                        <option value="All Sources">All Sources</option>
+                        <option value="Commercial">Commercial</option>
+                        <option value="Non-Commercial">Non-Commercial</option>
+                        <option value="Delayed Only">Delayed Only</option>
+                      </select>
+                      <FiChevronDown size={13} className="ai-source-chevron" />
+                    </div>
+
+                    <div className="ai-composer-right">
+                      <span className="ai-char-counter">
+                        {chatInput.length}/{MAX_CHAT_CHARS}
+                      </span>
+                      <button
+                        type="button"
+                        className={`chatbot-send-btn${sendAnimating ? ' is-sending' : ''}`}
+                        onClick={() => handleSendChatMessage()}
+                        aria-label="Kirim pesan"
+                      >
+                        <FiSend size={16} />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              )}
-
-              {chatMessages.length === 1 && !isTyping && (
-                <div className="vantage-chips">
-                  {[
-                    'Daftar proyek',
-                    'Proyek yang delayed',
-                    ...(allProjects[0]
-                      ? [`Tampilkan ${allProjects[0].projectName}`]
-                      : [])
-                  ].map((suggestion, index) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      className="vantage-chip"
-                      style={{ animationDelay: `${index * 80}ms` }}
-                      onClick={() => handleSendChatMessage(suggestion)}
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div ref={chatEndRef} />
-            </div>
-
-            <div className="chatbot-input-area">
-              <div className="chatbot-input-pill">
-                <input 
-                  type="text" 
-                  placeholder="Tanyakan Pada kami"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSendChatMessage()}
-                />
-                <button
-                  className={`chatbot-send-btn${sendAnimating ? ' is-sending' : ''}`}
-                  onClick={() => handleSendChatMessage()}
-                >
-                  <FiSend size={18} />
-                </button>
               </div>
-            </div>
+            </section>
+
+            {/* Panel Riwayat Pertanyaan */}
+            {isHistoryOpen && (
+              <aside className="ai-history-panel" aria-label="Riwayat Pertanyaan AI">
+                <div className="ai-history-header">
+                  <div>
+                    <h3>Riwayat Pertanyaan</h3>
+                    <p>Klik pertanyaan untuk melompat ke chat</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="ai-history-close-btn"
+                    onClick={() => setIsHistoryOpen(false)}
+                    aria-label="Tutup panel riwayat"
+                  >
+                    <FiX size={15} />
+                  </button>
+                </div>
+
+                <div className="ai-history-list">
+                  {questionHistory.length === 0 ? (
+                    <div className="ai-history-empty">
+                      Belum ada pertanyaan yang tercatat. Mulai ketik atau pilih prompt di sebelah kiri.
+                    </div>
+                  ) : (
+                    questionHistory.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="ai-history-item"
+                        onClick={() => handleJumpToMessage(item.id)}
+                      >
+                        <div className="ai-history-meta">
+                          <span className="ai-history-index">#{item.number}</span>
+                          <span className="ai-history-time">{item.time}</span>
+                        </div>
+                        <p className="ai-history-query">{item.text}</p>
+                        {item.source && item.source !== 'All Sources' && (
+                          <span className="ai-history-badge">{item.source}</span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </aside>
+            )}
           </div>
         </main>
       ) : (
@@ -711,16 +902,16 @@ const Dashboard = ({
 
             <div className="header-right">
               <div className="date-filter-pill">
-                <input 
-                  type="date" 
-                  value={startDate} 
+                <input
+                  type="date"
+                  value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   className="date-input"
                 />
                 <span className="date-separator">-</span>
-                <input 
-                  type="date" 
-                  value={endDate} 
+                <input
+                  type="date"
+                  value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   className="date-input"
                 />
@@ -762,8 +953,8 @@ const Dashboard = ({
                 </button>
 
                 <div className="notification-bell-wrapper">
-                  <div 
-                    className="notification-bell" 
+                  <div
+                    className="notification-bell"
                     onClick={() => setShowNotifications(!showNotifications)}
                     title="Notifications"
                   >
@@ -785,8 +976,8 @@ const Dashboard = ({
                   )}
                 </div>
 
-                <div 
-                  className="user-avatar" 
+                <div
+                  className="user-avatar"
                   onClick={() => setIsProfileModalOpen(true)}
                   style={{ cursor: 'pointer' }}
                   title="Klik untuk Edit Profil"
@@ -809,8 +1000,8 @@ const Dashboard = ({
                 </div>
                 <div className="stat-card-bottom">
                   <span className="stat-value">{loading ? '...' : statsCount.ongoing}</span>
-                  <button 
-                    className="view-all-btn" 
+                  <button
+                    className="view-all-btn"
                     onClick={() => onNavigate && onNavigate('projects', 'On Going')}
                   >
                     View All
@@ -827,8 +1018,8 @@ const Dashboard = ({
                 </div>
                 <div className="stat-card-bottom">
                   <span className="stat-value">{loading ? '...' : statsCount.delayed}</span>
-                  <button 
-                    className="view-all-btn" 
+                  <button
+                    className="view-all-btn"
                     onClick={() => onNavigate && onNavigate('projects', 'Delayed')}
                   >
                     View All
@@ -845,8 +1036,8 @@ const Dashboard = ({
                 </div>
                 <div className="stat-card-bottom">
                   <span className="stat-value">{loading ? '...' : statsCount.dueSoon}</span>
-                  <button 
-                    className="view-all-btn" 
+                  <button
+                    className="view-all-btn"
                     onClick={() => onNavigate && onNavigate('projects', 'Due Soon')}
                   >
                     View All
@@ -863,8 +1054,8 @@ const Dashboard = ({
                 </div>
                 <div className="stat-card-bottom">
                   <span className="stat-value">{loading ? '...' : statsCount.completed}</span>
-                  <button 
-                    className="view-all-btn" 
+                  <button
+                    className="view-all-btn"
                     onClick={() => onNavigate && onNavigate('projects', 'Completed')}
                   >
                     View All
@@ -904,7 +1095,7 @@ const Dashboard = ({
             </div>
           </section>
 
-          {/* BAGIAN BAWAH: COMMERCIAL & NON COMMERCIAL FULL SAMPAI KANAN */}
+          {/* BAGIAN BAWAH: COMMERCIAL & NON COMMERCIAL */}
           <section className="surface-panel">
             <div className="panel-header-row">
               <div className="panel-header-center">
@@ -916,7 +1107,7 @@ const Dashboard = ({
               <div className="health-column">
                 <div className="column-header">
                   <span>Commercial (Highlight)</span>
-                  <select 
+                  <select
                     className="filter-select"
                     value={commFilter}
                     onChange={(e) => setCommFilter(e.target.value)}
@@ -932,8 +1123,8 @@ const Dashboard = ({
 
                 <div className="project-list">
                   {filteredCommercial.map((item) => (
-                    <div 
-                      className="project-item-card" 
+                    <div
+                      className="project-item-card"
                       key={item.id}
                       onClick={() => onSelectProject && onSelectProject(item)}
                       title="Klik untuk melihat Detail Project"
@@ -970,7 +1161,7 @@ const Dashboard = ({
               <div className="health-column">
                 <div className="column-header">
                   <span>Non Commercial (Highlight)</span>
-                  <select 
+                  <select
                     className="filter-select"
                     value={nonCommFilter}
                     onChange={(e) => setNonCommFilter(e.target.value)}
@@ -986,8 +1177,8 @@ const Dashboard = ({
 
                 <div className="project-list">
                   {filteredNonCommercial.map((item) => (
-                    <div 
-                      className="project-item-card" 
+                    <div
+                      className="project-item-card"
                       key={item.id}
                       onClick={() => onSelectProject && onSelectProject(item)}
                       title="Klik untuk melihat Detail Project"
@@ -1054,10 +1245,10 @@ const Dashboard = ({
             </h3>
 
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
-              <img 
-                src={editAvatar} 
-                alt="Preview" 
-                style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #496D89' }} 
+              <img
+                src={editAvatar}
+                alt="Preview"
+                style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover', border: '3px solid #496D89' }}
               />
               <label style={{
                 fontSize: '12px',
@@ -1069,20 +1260,20 @@ const Dashboard = ({
                 cursor: 'pointer'
               }}>
                 Unggah Foto Baru
-                <input 
-                  type="file" 
-                  accept="image/*" 
-                  onChange={handleAvatarFileChange} 
-                  style={{ display: 'none' }} 
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileChange}
+                  style={{ display: 'none' }}
                 />
               </label>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', textAlign: 'left' }}>
               <label style={{ fontSize: '12px', fontWeight: 'bold', color: '#4b5563' }}>Username</label>
-              <input 
-                type="text" 
-                value={editName} 
+              <input
+                type="text"
+                value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 style={{
                   padding: '8px 12px',
@@ -1095,8 +1286,8 @@ const Dashboard = ({
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => setIsProfileModalOpen(false)}
                 style={{
                   padding: '8px 14px',
@@ -1111,8 +1302,8 @@ const Dashboard = ({
               >
                 Batal
               </button>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={handleSaveProfile}
                 style={{
                   padding: '8px 14px',

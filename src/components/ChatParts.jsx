@@ -21,10 +21,10 @@ export const RevealText = ({ text, animate, onProgress }) => {
       count = Math.min(text.length, count + chunk);
       setShown(count);
       if (onProgress) onProgress();
-      if (count >= text.length) clearInterval(intervalId);
+      if (count >= text.length) clearInterval(id);
     }, 20);
 
-    return () => clearInterval(intervalId);
+    return () => clearInterval(id);
   }, [text, shouldAnimate, onProgress]);
 
   return <>{shouldAnimate ? text.slice(0, shown) : text}</>;

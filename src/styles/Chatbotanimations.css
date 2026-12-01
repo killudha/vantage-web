@@ -1,19 +1,7 @@
-/* ==========================================================
-   ChatbotAnimations.css
-   Ditambahkan DI SAMPING ChatbotWidget.css, tidak menggantikannya.
-   Hanya berisi animasi dan 3 elemen kecil baru (typing dots,
-   chip saran, tombol buka detail). Warna memakai palet yang
-   sudah ada di aplikasi (#002C4A dan #496D89).
-   Class lama (.chat-bubble, .chat-message-row, .chatbot-send-btn)
-   tidak diubah ukuran, warna, atau posisinya.
-   ========================================================== */
-
 :root {
   --vantage-accent: #002c4a;
   --vantage-accent-soft: #496d89;
 }
-
-/* ---------- 1. Pesan masuk: user dari kanan, bot dari kiri ---------- */
 
 @keyframes vantage-msg-in-right {
   from { opacity: 0; transform: translateX(18px) scale(0.96); }
@@ -34,8 +22,6 @@
   transform-origin: left bottom;
   animation: vantage-msg-in-left 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
-
-/* ---------- 2. Indikator "sedang mengetik" ---------- */
 
 .vantage-typing-dots {
   display: inline-flex;
@@ -61,8 +47,6 @@
   30%           { transform: translateY(-5px); opacity: 1; }
 }
 
-/* ---------- 3. Tombol kirim: ikon "terbang" saat ditekan ---------- */
-
 @keyframes vantage-send-pop {
   0%   { transform: scale(1); }
   40%  { transform: scale(0.88); }
@@ -85,41 +69,36 @@
   animation: vantage-send-fly 0.55s ease;
 }
 
-/* ---------- 4. Chip saran (hanya muncul di awal percakapan) ---------- */
-
 @keyframes vantage-rise-in {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: none; }
 }
 
-.vantage-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 4px 0 8px;
-}
-
 .vantage-chip {
-  border: 1px solid var(--vantage-accent-soft);
-  background: #fff;
-  color: var(--vantage-accent);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-heading-dark);
   border-radius: 999px;
-  padding: 6px 12px;
+  padding: 7px 14px;
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
+  box-shadow: var(--shadow-card);
   animation: vantage-rise-in 0.35s ease backwards;
-  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
 }
 
 .vantage-chip:hover {
-  background: var(--vantage-accent);
+  background: var(--vantage-blue);
+  border-color: var(--vantage-blue);
   color: #fff;
   transform: translateY(-1px);
 }
 
-/* ---------- 5. Tombol "Buka detail" di dalam balasan bot ---------- */
+.chatbot-page-container[data-theme="dark"] .vantage-chip {
+  color: var(--text-primary);
+}
 
 .vantage-actions {
   display: flex;
@@ -132,9 +111,9 @@
 .vantage-open-btn {
   max-width: 100%;
   border: 1px solid var(--vantage-accent-soft);
-  background: #fff;
-  color: var(--vantage-accent);
-  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-heading-dark);
+  border-radius: 9px;
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 700;
@@ -151,13 +130,15 @@
   color: #fff;
 }
 
+.chatbot-page-container[data-theme="dark"] .vantage-open-btn {
+  color: #7dd3fc;
+}
+
 .vantage-chip:focus-visible,
 .vantage-open-btn:focus-visible {
   outline: 2px solid var(--vantage-accent-soft);
   outline-offset: 2px;
 }
-
-/* ---------- Hormati pengaturan "reduce motion" ---------- */
 
 @media (prefers-reduced-motion: reduce) {
   .chat-bubble.vantage-anim,

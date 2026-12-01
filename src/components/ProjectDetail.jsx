@@ -4,7 +4,7 @@ import { API_URL } from '../config.js';
 import { getTaskColumn } from '../utils/projectAlerts.js';
 import '../styles/Dashboard.css';
 import '../styles/ProjectDetail.css';
-import { 
+import {
   FiGrid,
   FiFolder,
   FiMessageSquare,
@@ -12,14 +12,58 @@ import {
   FiChevronsLeft,
   FiChevronsRight,
   FiChevronDown,
-  FiLogOut
+  FiChevronUp,
+  FiMoreHorizontal,
+  FiLogOut,
+  FiMoon,
+  FiSun,
+  FiUser,
+  FiCalendar,
+  FiTag
 } from 'react-icons/fi';
 
-const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, project }) => {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+const getTaskPic = (pic) => String(pic ?? '').trim() || 'Unassigned';
+
+const truncateText = (value, maxLength) => {
+  const text = String(value ?? '');
+  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+};
+
+const ProjectDetail = ({
+  onLogout,
+  activeTab = 'detail',
+  onNavigate,
+  onBack,
+  project,
+  sidebarCollapsed: controlledSidebarCollapsed,
+  onToggleSidebar,
+  userName = 'User',
+  userAvatar = 'https://via.placeholder.com/40'
+}) => {
+  const [localSidebarCollapsed, setLocalSidebarCollapsed] = useState(false);
+  const sidebarCollapsed =
+    typeof controlledSidebarCollapsed === 'boolean'
+      ? controlledSidebarCollapsed
+      : localSidebarCollapsed;
+
+  const handleToggleSidebar = () => {
+    if (onToggleSidebar) {
+      onToggleSidebar();
+    } else {
+      setLocalSidebarCollapsed((prev) => !prev);
+    }
+  };
+
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('vantage_theme') === 'dark');
+
+  useEffect(() => {
+    localStorage.setItem('vantage_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
   const [loading, setLoading] = useState(true);
   const [projectManager, setProjectManager] = useState('');
-  
+  const [collapsedColumns, setCollapsedColumns] = useState({});
+
   const [tasks, setTasks] = useState({
     planning: [],
     onProgress: [],
@@ -29,18 +73,24 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
 
   const [popupTask, setPopupTask] = useState(null);
 
-  const projectName = project?.projectName || project?.title || project?.rawData?.['Project Name'] || 'Project';
-  const projectPM = projectManager || 'PM NAME';
+  const projectName =
+    project?.projectName || project?.title || project?.rawData?.['Project Name'] || 'Project';
+  const projectPM = projectManager || project?.pm || 'PM NAME';
 
   useEffect(() => {
     const fetchProjectDetails = async () => {
-      if (!project) return;
+      if (!project) {
+        setLoading(false);
+        return;
+      }
+
       setLoading(true);
       setProjectManager('');
-      
+
       const token = localStorage.getItem('vantage_token');
       if (!token) {
-        if(onLogout) onLogout();
+        if (onLogout) onLogout();
+        setLoading(false);
         return;
       }
 
@@ -49,17 +99,23 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
           headers: { Authorization: `Bearer ${token}` }
         });
 
-        if (response.data.success) {
+        if (response.data?.success) {
           const allData = response.data.data || [];
-          
-          const projectTasks = allData.filter(item => {
-            const itemProjName = String(item['Project Name'] || item['Title'] || item['Nama Project'] || '').trim().toLowerCase();
+
+          const projectTasks = allData.filter((item) => {
+            const itemProjName = String(
+              item['Project Name'] || item['Title'] || item['Nama Project'] || ''
+            )
+              .trim()
+              .toLowerCase();
             const currentProjName = String(projectName).trim().toLowerCase();
             return itemProjName === currentProjName;
           });
-          const projectManagerFromRows = projectTasks
-            .map(row => String(row.projectManager || '').trim())
-            .find(Boolean) || '';
+
+          const projectManagerFromRows =
+            projectTasks
+              .map((row) => String(row.projectManager || row['Project Manager'] || row['PM'] || '').trim())
+              .find(Boolean) || '';
           setProjectManager(projectManagerFromRows);
 
           const mappedTasks = projectTasks.map((row, index) => {
@@ -67,13 +123,13 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
             let taskVal = row['Task / Step'] || row['Task'] || row['task'] || 'UAT';
             let remarkVal = row['Remark'] || row['remark'] || row['Findings'] || 'Tidak ada catatan.';
             let complexityVal = row['Complexity'] || row['complexity'] || 'High';
-            let segmentVal = row['Segment'] || row['segment'] || row['Segmen'] || '-'; 
+            let segmentVal = row['Segment'] || row['segment'] || row['Segmen'] || '-';
             let planStartVal = row['Plan Start'] || row['plannedStart'] || '-';
             let planEndVal = row['Plan End'] || row['plannedEnd'] || '-';
 
-            Object.keys(row).forEach(key => {
+            Object.keys(row).forEach((key) => {
               const cleanKey = key.toLowerCase().trim();
-              
+
               if (cleanKey.includes('phase')) phaseVal = row[key];
               if (cleanKey.includes('task') || cleanKey.includes('step')) taskVal = row[key];
               if (cleanKey.includes('remark') || cleanKey.includes('finding')) remarkVal = row[key];
@@ -95,7 +151,7 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
               computedStatus: String(row.computedStatus || row['Status'] || '').trim(),
               condition: String(row.condition || row['Condition'] || '').trim(),
               rawStatus: String(row.computedStatus || row['Status'] || '').toLowerCase(),
-              pic: getTaskPic(row.pic),
+              pic: getTaskPic(row.pic || row['PIC']),
               task: String(taskVal || 'UAT')
             };
           });
@@ -107,7 +163,7 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
             done: []
           };
 
-          mappedTasks.forEach(task => {
+          mappedTasks.forEach((task) => {
             const column = getTaskColumn(task);
             grouped[column].push(task);
           });
@@ -124,6 +180,10 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
     fetchProjectDetails();
   }, [project, projectName, onLogout]);
 
+  const toggleColumnCollapse = (key) => {
+    setCollapsedColumns((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const handleOpenPopup = (task) => {
     setPopupTask(task);
   };
@@ -133,17 +193,28 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
     else if (onNavigate) onNavigate('projects');
   };
 
+  const columnsConfig = [
+    { key: 'planning', label: 'Planning', dotClass: 'planning', items: tasks.planning },
+    { key: 'onProgress', label: 'On Progress', dotClass: 'progress', items: tasks.onProgress },
+    { key: 'delayed', label: 'Delayed', dotClass: 'delayed', items: tasks.delayed },
+    { key: 'done', label: 'Done', dotClass: 'done', items: tasks.done }
+  ];
+
   return (
-    <div className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`dashboard-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-theme={darkMode ? 'dark' : 'light'}
+    >
       <aside className="sidebar">
         <div className="sidebar-top">
           <div className="sidebar-top-row">
             <div className="sidebar-logo-circle">
               <span className="sidebar-logo-text">VANTAGE</span>
             </div>
-            <button 
-              className="sidebar-collapse-btn-small" 
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            <button
+              type="button"
+              className="sidebar-collapse-btn-small"
+              onClick={handleToggleSidebar}
               aria-label="Toggle Sidebar"
             >
               {sidebarCollapsed ? <FiChevronsRight size={14} /> : <FiChevronsLeft size={14} />}
@@ -153,21 +224,24 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
         </div>
 
         <nav className="sidebar-menu">
-          <button 
+          <button
+            type="button"
             className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('overview')}
           >
             <FiGrid className="menu-icon" />
             <span className="menu-text">Overview</span>
           </button>
-          <button 
+          <button
+            type="button"
             className={`menu-item ${activeTab === 'projects' || activeTab === 'detail' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('projects')}
           >
             <FiFolder className="menu-icon" />
             <span className="menu-text">Projects List</span>
           </button>
-          <button 
+          <button
+            type="button"
             className={`menu-item ${activeTab === 'assistant' ? 'active' : ''}`}
             onClick={() => onNavigate && onNavigate('assistant')}
           >
@@ -177,7 +251,7 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
         </nav>
 
         <div className="sidebar-bottom">
-          <button className="logout-btn" onClick={onLogout} title="Logout">
+          <button type="button" className="logout-btn" onClick={onLogout} title="Logout">
             <FiLogOut className="logout-icon" />
             <span className="logout-text">Logout</span>
           </button>
@@ -186,192 +260,189 @@ const ProjectDetail = ({ onLogout, activeTab = 'detail', onNavigate, onBack, pro
 
       <main className="detail-page-container">
         <header className="detail-top-header">
-          <button 
-            type="button"
-            className="detail-back-btn"
-            onClick={handleBack}
-            title="Kembali"
-            aria-label="Kembali ke halaman sebelumnya"
-          >
-            <FiArrowLeft size={20} />
-          </button>
+          <div className="detail-header-left">
+            <button
+              type="button"
+              className="detail-back-btn"
+              onClick={handleBack}
+              title="Kembali"
+              aria-label="Kembali ke halaman sebelumnya"
+            >
+              <FiArrowLeft size={18} />
+            </button>
 
-          <div className="detail-title-pill">
-            <h1>DETAIL PROJECTS</h1>
+            <div className="detail-title-pill">
+              <h1>PROJECT DETAILS</h1>
+            </div>
           </div>
 
           <div className="detail-header-right">
-            <div className="user-avatar">
-              <img src="https://via.placeholder.com/40" alt="User Profile" />
+            <button
+              type="button"
+              className="notification-bell"
+              onClick={() => setDarkMode((prev) => !prev)}
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label="Toggle Theme"
+            >
+              {darkMode ? <FiSun className="bell-icon" /> : <FiMoon className="bell-icon" />}
+            </button>
+
+            <div className="detail-user-chip">
+              <span>{userName}</span>
+              <img src={userAvatar} alt={userName} />
             </div>
           </div>
         </header>
 
-        <div 
-          className="project-name-banner" 
-          onClick={() => onNavigate && onNavigate('projects')}
-          title="Klik untuk kembali ke daftar proyek"
-          style={{ cursor: 'pointer' }}
-        >
-          <h2>{projectName}</h2>
-        </div>
+        <div className="detail-project-meta-bar">
+          <div
+            className="project-name-banner"
+            onClick={() => onNavigate && onNavigate('projects')}
+            title="Klik untuk kembali ke daftar proyek"
+          >
+            <h2>{projectName}</h2>
+          </div>
 
-        <div className="pm-info-row">
-          <span className="pm-label">PM</span>
-          <span className="pm-name">{projectPM}</span>
+          <div className="pm-info-pill">
+            <span className="pm-label">PM</span>
+            <span className="pm-name">{projectPM}</span>
+          </div>
         </div>
 
         <section className="kanban-board-grid">
           {loading ? (
-             <p style={{marginLeft: '20px'}}>Memuat data detail project...</p>
+            <div className="kanban-loading-card">Memuat data detail project...</div>
           ) : (
-            <>
-              <div className="kanban-column">
-                <div className="column-header-pill">
-                  <span className="status-tag yellow">Planning</span>
-                  <span className="count-text">({tasks.planning.length})</span>
-                  <FiChevronDown className="dropdown-chevron" />
-                </div>
-                <div className="task-list">
-                  {tasks.planning.map(task => (
-                    <TaskCard 
-                      key={task.id} 
-                      task={task} 
-                      onOpenPopup={() => handleOpenPopup(task)} 
-                    />
-                  ))}
-                </div>
-              </div>
+            columnsConfig.map((col) => {
+              const isCollapsed = Boolean(collapsedColumns[col.key]);
 
-              <div className="kanban-column">
-                <div className="column-header-pill">
-                  <span className="status-tag green">On Progress</span>
-                  <span className="count-text">({tasks.onProgress.length})</span>
-                  <FiChevronDown className="dropdown-chevron" />
-                </div>
-                <div className="task-list">
-                  {tasks.onProgress.map(task => (
-                    <TaskCard 
-                      key={task.id} 
-                      task={task} 
-                      onOpenPopup={() => handleOpenPopup(task)} 
-                    />
-                  ))}
-                </div>
-              </div>
+              return (
+                <div key={col.key} className="kanban-column">
+                  <div className="column-header-surface">
+                    <div className="column-header-left">
+                      <span className={`column-status-dot ${col.dotClass}`} />
+                      <span className="column-title-text">{col.label}</span>
+                      <span className="count-badge">{col.items.length}</span>
+                    </div>
 
-              <div className="kanban-column">
-                <div className="column-header-pill">
-                  <span className="status-tag red">Delayed</span>
-                  <span className="count-text">({tasks.delayed.length})</span>
-                  <FiChevronDown className="dropdown-chevron" />
-                </div>
-                <div className="task-list">
-                  {tasks.delayed.map(task => (
-                    <TaskCard 
-                      key={task.id} 
-                      task={task} 
-                      onOpenPopup={() => handleOpenPopup(task)} 
-                    />
-                  ))}
-                </div>
-              </div>
+                    <div className="column-header-actions">
+                      <button
+                        type="button"
+                        className="column-icon-btn"
+                        onClick={() => toggleColumnCollapse(col.key)}
+                        title={isCollapsed ? 'Buka daftar task' : 'Lipat daftar task'}
+                        aria-label={`Toggle kolom ${col.label}`}
+                      >
+                        {isCollapsed ? <FiChevronDown size={15} /> : <FiChevronUp size={15} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="column-icon-btn"
+                        onClick={() => handleBack()}
+                        title="Kembali ke daftar proyek"
+                        aria-label="Opsi kolom"
+                      >
+                        <FiMoreHorizontal size={15} />
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="kanban-column">
-                <div className="column-header-pill">
-                  <span className="status-tag blue">Done</span>
-                  <span className="count-text">({tasks.done.length})</span>
-                  <FiChevronDown className="dropdown-chevron" />
+                  {!isCollapsed && (
+                    <div className="task-list">
+                      {col.items.length === 0 ? (
+                        <div className="kanban-empty-slot">Tidak ada task di {col.label}</div>
+                      ) : (
+                        col.items.map((task) => (
+                          <TaskCard
+                            key={task.id}
+                            task={task}
+                            dotClass={col.dotClass}
+                            onOpenPopup={() => handleOpenPopup(task)}
+                          />
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="task-list">
-                  {tasks.done.map(task => (
-                    <TaskCard 
-                      key={task.id} 
-                      task={task} 
-                      onOpenPopup={() => handleOpenPopup(task)} 
-                    />
-                  ))}
-                </div>
-              </div>
-            </>
+              );
+            })
           )}
         </section>
 
         {popupTask && (
           <div className="specs-modal-overlay" onClick={() => setPopupTask(null)}>
-            <div className="specs-modal-content" onClick={e => e.stopPropagation()}>
+            <div className="specs-modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="specs-modal-header">
                 <h3>{popupTask.title}</h3>
-                <button className="specs-modal-close-btn" onClick={() => setPopupTask(null)}>&times;</button>
+                <button
+                  type="button"
+                  className="specs-modal-close-btn"
+                  onClick={() => setPopupTask(null)}
+                >
+                  &times;
+                </button>
               </div>
               <div className="specs-modal-body">
                 <div className="specs-pic-section">
                   <strong>PIC</strong>
                   <span title={getTaskPic(popupTask.pic)}>{getTaskPic(popupTask.pic)}</span>
                 </div>
+                <p><strong>Phase / Category:</strong> {popupTask.category}</p>
+                <p><strong>Complexity / Priority:</strong> {popupTask.priority}</p>
+                <p><strong>Segment:</strong> {popupTask.segment}</p>
+                <p><strong>Schedule:</strong> {popupTask.planStart} — {popupTask.planEnd}</p>
                 <p><strong>Task / Step:</strong> {popupTask.title}</p>
                 <p><strong>Remarks:</strong> {popupTask.desc}</p>
               </div>
             </div>
           </div>
         )}
-
       </main>
     </div>
   );
 };
 
-const getTaskPic = (pic) => String(pic ?? '').trim() || 'Unassigned';
-
-const truncateText = (value, maxLength) => {
-  const text = String(value ?? '');
-  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
-};
-
-const TaskCard = ({ task, onOpenPopup }) => {
+const TaskCard = ({ task, dotClass, onOpenPopup }) => {
   const taskPic = getTaskPic(task.pic);
   const remark = String(task.desc ?? '');
 
   return (
     <div className="kanban-task-card">
       <div className="task-card-top">
-        <span className="task-category">{task.category}</span>
-        <span className="task-priority">{task.priority}</span>
+        <div className="task-top-badges">
+          <span className="task-category-pill">
+            <FiTag size={11} />
+            <span>{task.category}</span>
+          </span>
+          <span className="task-priority-pill">{task.priority}</span>
+        </div>
+        <span className={`task-corner-dot ${dotClass}`} title={task.computedStatus || dotClass} />
       </div>
 
-      <div className="task-card-body">
-        <div className="red-accent-line"></div>
-        <div className="task-main-content">
-          <h4 className="task-title">{task.title}</h4>
-          <div className="task-desc-wrapper">
-            <p className="task-desc" title={remark}>
-              <strong>Remarks:</strong> {truncateText(remark, 60)}
-            </p>
-          </div>
-          <div className="task-pic-section">
-            <span className="task-pic-label">PIC</span>
-            <span className="task-pic-value" title={taskPic}>{truncateText(taskPic, 24)}</span>
-          </div>
+      <h4 className="task-title">{task.title}</h4>
 
-          <button className="view-specs-btn" onClick={onOpenPopup}>
-            View Specs
-          </button>
-        </div>
+      <p className="task-desc" title={remark}>
+        <strong>Remarks:</strong> {truncateText(remark, 72)}
+      </p>
+
+      <div className="task-pic-row">
+        <FiUser size={12} className="task-pic-icon" />
+        <span className="task-pic-label">PIC:</span>
+        <span className="task-pic-value" title={taskPic}>{truncateText(taskPic, 24)}</span>
       </div>
 
       <div className="task-card-footer">
-        <div className="meta-item">
-          <span className="meta-label">Segment</span>
-          <span className="meta-val">{task.segment}</span>
+        <div className="task-meta-pills">
+          <span className="meta-pill">{task.segment}</span>
+          <span className="meta-pill">
+            <FiCalendar size={10} />
+            <span>{task.planEnd}</span>
+          </span>
         </div>
-        <div className="meta-item">
-          <span className="meta-label">Plan Start</span>
-          <span className="meta-val">{task.planStart}</span>
-        </div>
-        <div className="meta-item">
-          <span className="meta-label">Plan End</span>
-          <span className="meta-val">{task.planEnd}</span>
-        </div>
+
+        <button type="button" className="view-specs-btn" onClick={onOpenPopup}>
+          View Specs
+        </button>
       </div>
     </div>
   );
