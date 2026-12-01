@@ -309,28 +309,26 @@ const Dashboard = ({
           const rawData = response.data.data || [];
           
           const formattedData = rawData.map((row, index) => {
-            const computed = row.computedStatus || row['Status'] || 'On Going';
-            const computedLower = String(computed).toLowerCase();
-            const condition = String(row.condition || row['Condition'] || 'On Track').trim();
-            const taskName = row['Task / Step'] || row['Task'] || row['task'] || 'Task';
-            const planEnd = row['Plan End'] || row['plannedEnd'] || row['Plan End'] || '-';
-            const daysRem = row.daysRemaining !== undefined ? Number(row.daysRemaining) : null;
-            
-            let statusType = 'ongoing-yellow'; 
-            let displayStatus = computed;
-            let dueText = null;
+            const rawId = row['ID'] || row['id'] || '';
+            const cleanId = String(rawId).trim();
+            const baseStatus = row.computedStatus || row['Status'] || 'On Going';
+            const condition = row.condition || 'On Track';
+            const effectiveStatus = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
+            const effectiveStatusLower = String(effectiveStatus).toLowerCase();
+            const conditionLower = String(condition).toLowerCase();
 
-            if (computedLower === 'delayed') {
+            let statusType = 'ongoing-yellow';
+            let dueText = null;
+            const daysRem = row.daysRemaining !== undefined && row.daysRemaining !== null ? Number(row.daysRemaining) : null;
+
+            if (effectiveStatusLower === 'delayed' || conditionLower === 'delayed') {
               statusType = 'delayed';
-              displayStatus = 'On Going'; 
               dueText = (daysRem !== null && daysRem < 0) ? `Delayed for ${Math.abs(daysRem)} days` : 'Delayed';
-            } else if (computedLower === 'completed') {
+            } else if (effectiveStatusLower === 'completed') {
               statusType = 'completed';
-            } else if (computedLower === 'due soon' || computedLower === 'on going') {
-              if (daysRem !== null && daysRem >= 0 && daysRem <= 10) {
-                dueText = `${daysRem} Days Remaining`;
-                if (computedLower === 'due soon') statusType = 'ongoing-orange';
-              }
+            } else if (conditionLower === 'due soon' || (daysRem !== null && daysRem >= 0 && daysRem <= 10)) {
+              statusType = 'ongoing-orange';
+              dueText = daysRem !== null ? `${daysRem} Days Remaining` : 'Due Soon';
             }
 
             const commColValue = String(
@@ -344,44 +342,32 @@ const Dashboard = ({
             const projectManager = String(row.projectManager || '').trim() || 'AL GANTENG';
 
             return {
-              id: index,
+              id: cleanId ? `${cleanId}_${index}` : `ROW_${index}`,
+              sheetId: cleanId || '-',
               projectName: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
               title: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
-              priority: row['Priority'] || row['priority'] || '1',
-              plannedEnd: planEnd,
+              priority: String(row['Priority'] ?? row['priority'] ?? '1'),
+              plannedEnd: row['Plan End'] || row['Planned End'] || '28/09/2026',
               actualEnd: row['Actual End'] || '-', 
-              status: displayStatus,
-              statusType: statusType,
+              status: effectiveStatus,
+              baseStatus,
+              condition,
+              statusType, 
               due: dueText,
               type: isNonComm ? 'non-commercial' : 'commercial',
-              projectManager,
-              pm: projectManager,
-              computedStatus: computed,
-              condition: condition,
-              daysRemaining: daysRem,
-              task: taskName,
-              planEnd: planEnd,
+              pm: row['Project Manager'] || row['PM'] || row['PIC'] || 'AL GANTENG',
               rawData: row
             };
           });
 
-          const uniqueProjects = new Map();
-          formattedData.forEach((project) => {
-            const projectKey = normalizeProjectName(project.projectName);
-            if (projectKey && !uniqueProjects.has(projectKey)) {
-              uniqueProjects.set(projectKey, project);
-            }
-          });
-          setAllProjects(Array.from(uniqueProjects.values()));
+          const computedMetrics = {
+            ongoing: formattedData.filter(item => item.status.toLowerCase() === 'on going' || item.status.toLowerCase() === 'planning').length,
+            delayed: formattedData.filter(item => item.status.toLowerCase() === 'delayed' || item.condition.toLowerCase() === 'delayed').length,
+            dueSoon: formattedData.filter(item => item.condition.toLowerCase() === 'due soon').length,
+            completed: formattedData.filter(item => item.status.toLowerCase() === 'completed').length
+          };
 
-          if (response.data.metrics) {
-            setStatsCount({
-              ongoing: response.data.metrics.onGoing || 0,
-              delayed: response.data.metrics.delayed || 0,
-              dueSoon: response.data.metrics.dueSoon || 0,
-              completed: response.data.metrics.completed || 0
-            });
-          }
+          setStatsCount(computedMetrics);
 
           const highlightOnly = formattedData.filter(item => {
             const highlightValue = item.rawData['Highlight Project'] || '';
@@ -826,10 +812,10 @@ const Dashboard = ({
               </div>
 
               <div className="project-list">
-                {filteredCommercial.map((item, idx) => (
+                {filteredCommercial.map((item) => (
                   <div 
                     className="project-item-card" 
-                    key={idx}
+                    key={item.id}
                     onClick={() => onSelectProject && onSelectProject(item)}
                     style={{ cursor: 'pointer' }}
                     title="Klik untuk melihat Detail Project"
@@ -876,10 +862,10 @@ const Dashboard = ({
               </div>
 
               <div className="project-list">
-                {filteredNonCommercial.map((item, idx) => (
+                {filteredNonCommercial.map((item) => (
                   <div 
                     className="project-item-card" 
-                    key={`non-${idx}`}
+                    key={item.id}
                     onClick={() => onSelectProject && onSelectProject(item)}
                     style={{ cursor: 'pointer' }}
                     title="Klik untuk melihat Detail Project"

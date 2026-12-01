@@ -7,7 +7,6 @@ import {
   FiGrid, 
   FiFolder, 
   FiMessageSquare,
-  FiBell, 
   FiSearch, 
   FiChevronsLeft,
   FiChevronsRight,
@@ -63,39 +62,21 @@ const Project = ({
   const [filteredProjects, setFilteredProjects] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Ambil data filter dari Session Storage jika ada
-  const [dateStart, setDateStart] = useState(() => sessionStorage.getItem('vantage_startDate') || '');
-  const [dateEnd, setDateEnd] = useState(() => sessionStorage.getItem('vantage_endDate') || '');
-  const [searchQuery, setSearchQuery] = useState(() => sessionStorage.getItem('vantage_searchQuery') || '');
+  const [dateStart, setDateStart] = useState('');
+  const [dateEnd, setDateEnd] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   
   const [pmList, setPmList] = useState([]);
   const [phaseList, setPhaseList] = useState([]);
   const statusList = ['Planning', 'On Going', 'Completed', 'Delayed', 'Due Soon'];
 
-  const [selectedPm, setSelectedPm] = useState(() => sessionStorage.getItem('vantage_selectedPm') || 'All PM');
-  const [selectedPhase, setSelectedPhase] = useState(() => sessionStorage.getItem('vantage_selectedPhase') || 'All Phases');
-  const [selectedStatus, setSelectedStatus] = useState(() => {
-    // Jika ada klik navigasi spesifik dari Dashboard (misal klik "Delayed")
-    if (initialStatusFilter !== 'All Statuses') return initialStatusFilter;
-    return sessionStorage.getItem('vantage_selectedStatus') || 'All Statuses';
-  });
+  const [selectedPm, setSelectedPm] = useState('All PM');
+  const [selectedPhase, setSelectedPhase] = useState('All Phases');
+  const [selectedStatus, setSelectedStatus] = useState(initialStatusFilter || 'All Statuses');
 
-  // Timpa filter status JIKA user masuk dari tombol klik indikator di Dashboard
   useEffect(() => {
-    if (initialStatusFilter !== 'All Statuses') {
-      setSelectedStatus(initialStatusFilter);
-    }
+    setSelectedStatus(initialStatusFilter || 'All Statuses');
   }, [initialStatusFilter]);
-
-  // Simpan setiap perubahan filter ke dalam Session Storage
-  useEffect(() => {
-    sessionStorage.setItem('vantage_startDate', dateStart);
-    sessionStorage.setItem('vantage_endDate', dateEnd);
-    sessionStorage.setItem('vantage_searchQuery', searchQuery);
-    sessionStorage.setItem('vantage_selectedPm', selectedPm);
-    sessionStorage.setItem('vantage_selectedPhase', selectedPhase);
-    sessionStorage.setItem('vantage_selectedStatus', selectedStatus);
-  }, [dateStart, dateEnd, searchQuery, selectedPm, selectedPhase, selectedStatus]);
 
   const [isFilterOpen, setIsFilterOpen] = useState(false);
 
@@ -119,32 +100,54 @@ const Project = ({
 
         if (response.data.success) {
           const rawData = response.data.data || [];
-          
+          const seenIdCounts = {};
+          const duplicateIds = new Set();
+
           const formattedData = rawData.map((row, index) => {
-            const projectManager = String(row.projectManager || '').trim() || 'AL GANTENG';
-            const phaseVal = row['Phase'] || row['phase'] || 'Development';
-            const baseStatus = row.computedStatus || row['Status'] || 'On Going';
+            const rawId = row['ID'] || row['id'] || '';
+            const cleanId = String(rawId).trim();
+            const baseKey = cleanId || `ROW-${index + 1}`;
+
+            seenIdCounts[baseKey] = (seenIdCounts[baseKey] || 0) + 1;
+            const occurrence = seenIdCounts[baseKey];
+            const isDuplicateId = cleanId !== '' && occurrence > 1;
+            if (isDuplicateId) {
+              duplicateIds.add(cleanId);
+            }
+
+            const uniqueKey = occurrence > 1 ? `${baseKey}__dup${occurrence}_${index}` : `${baseKey}_${index}`;
+
+            const pmVal = row['Project Manager'] ?? row['PM'] ?? row['PIC'] ?? row['pic'] ?? '-';
+            const phaseVal = row['Phase'] ?? row['phase'] ?? '-';
+            const rawStatusText = row['Status'] !== undefined && String(row['Status']).trim() !== ''
+              ? String(row['Status']).trim()
+              : '';
+            const baseStatus = row.computedStatus || (rawStatusText || 'On Going');
             const condition = row.condition || 'On Track';
-            const statusVal = condition === 'On Track'
-              ? baseStatus
-              : `${baseStatus} (${condition})`;
+            const statusVal = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
             
             return {
-              id: index + 1,
-              projectName: String(row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney+'),
+              id: uniqueKey,
+              sheetId: cleanId || '-',
+              isDuplicateId,
+              rowNumber: index + 1,
+              projectName: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
               phase: String(phaseVal),
               status: String(statusVal),
               baseStatus: String(baseStatus),
               condition: String(condition),
-              planStart: String(row['Plan Start'] || row['plannedStart'] || '-'),
-              planEnd: String(row['Plan End'] || row['plannedEnd'] || '-'),
-              actualStart: String(row['Actual Start'] || row['actualStart'] || '-'),
-              actualEnd: String(row['Actual End'] || row['actualEnd'] || '-'),
-              projectManager,
-              pm: projectManager,
+              planStart: String(row['Plan Start'] ?? row['plannedStart'] ?? '-'),
+              planEnd: String(row['Plan End'] ?? row['plannedEnd'] ?? '-'),
+              actualStart: String(row['Actual Start'] ?? row['actualStart'] ?? '-'),
+              actualEnd: String(row['Actual End'] ?? row['actualEnd'] ?? '-'),
+              pm: String(pmVal),
               rawData: row 
             };
           });
+
+          if (duplicateIds.size > 0) {
+            console.warn('Terdeteksi ID duplikat pada data sheet:', Array.from(duplicateIds));
+          }
 
           const uniquePms = Array.from(new Set(formattedData.map(item => item.pm))).filter(Boolean);
           const uniquePhases = Array.from(new Set(formattedData.map(item => item.phase))).filter(Boolean);
@@ -172,8 +175,9 @@ const Project = ({
     let result = [...projects];
 
     if (searchQuery.trim() !== '') {
-      const q = String(searchQuery).toLowerCase();
+      const q = String(searchQuery).trim().toLowerCase();
       result = result.filter(item => 
+        String(item.sheetId).toLowerCase().includes(q) ||
         String(item.projectName).toLowerCase().includes(q) ||
         String(item.phase).toLowerCase().includes(q) ||
         String(item.status).toLowerCase().includes(q) ||
@@ -191,10 +195,16 @@ const Project = ({
 
     if (selectedStatus !== 'All Statuses') {
       const normalizedSelectedStatus = selectedStatus.toLowerCase();
-      if (normalizedSelectedStatus === 'delayed' || normalizedSelectedStatus === 'due soon') {
-        result = result.filter(item => item.condition.toLowerCase() === normalizedSelectedStatus);
+      if (normalizedSelectedStatus === 'due soon') {
+        result = result.filter(item => item.condition.toLowerCase() === 'due soon');
+      } else if (normalizedSelectedStatus === 'delayed') {
+        result = result.filter(item => item.status.toLowerCase() === 'delayed');
+      } else if (normalizedSelectedStatus === 'planning') {
+        result = result.filter(item => item.status.toLowerCase() === 'planning');
+      } else if (normalizedSelectedStatus === 'on going') {
+        result = result.filter(item => item.status.toLowerCase() === 'on going');
       } else {
-        result = result.filter(item => item.baseStatus.toLowerCase() === normalizedSelectedStatus);
+        result = result.filter(item => item.status.toLowerCase() === normalizedSelectedStatus);
       }
     }
 
@@ -224,15 +234,6 @@ const Project = ({
       });
     }
 
-    result.sort((a, b) => {
-      const getDateObj = (dateStr) => {
-        if (!dateStr || !dateStr.includes('/')) return new Date(0);
-        const p = dateStr.split('/');
-        return p.length === 3 ? new Date(p[2], p[1] - 1, p[0]) : new Date(0);
-      };
-      return getDateObj(b.planStart) - getDateObj(a.planStart);
-    });
-
     setFilteredProjects(result);
     setCurrentPage(1);
   }, [searchQuery, dateStart, dateEnd, selectedPm, selectedPhase, selectedStatus, projects]);
@@ -256,14 +257,6 @@ const Project = ({
     setDateEnd('');
     setSearchQuery('');
     setIsFilterOpen(false);
-    
-    // Bersihkan sesi
-    sessionStorage.removeItem('vantage_startDate');
-    sessionStorage.removeItem('vantage_endDate');
-    sessionStorage.removeItem('vantage_searchQuery');
-    sessionStorage.removeItem('vantage_selectedPm');
-    sessionStorage.removeItem('vantage_selectedPhase');
-    sessionStorage.removeItem('vantage_selectedStatus');
   };
 
   const getPaginationRange = () => {
@@ -486,7 +479,7 @@ const Project = ({
               <FiSearch className="search-icon" />
               <input 
                 type="text" 
-                placeholder="Search project..." 
+                placeholder="Search ID or project..." 
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="search-pill-input"
@@ -499,6 +492,7 @@ const Project = ({
           <table className="project-table">
             <thead>
               <tr>
+                <th>ID</th>
                 <th>Project Name</th>
                 <th>Phase</th>
                 <th>Status</th>
@@ -511,7 +505,7 @@ const Project = ({
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" className="table-loading">Memuat data project...</td>
+                  <td colSpan="8" className="table-loading">Memuat data project...</td>
                 </tr>
               ) : currentItems.length > 0 ? (
                 currentItems.map((item) => (
@@ -519,8 +513,16 @@ const Project = ({
                     key={item.id} 
                     onClick={() => onSelectProject && onSelectProject(item)}
                     style={{ cursor: 'pointer' }}
-                    title="Klik untuk melihat Detail Project"
+                    title={item.isDuplicateId ? `ID ${item.sheetId} terdeteksi ganda! Klik untuk detail` : 'Klik untuk melihat Detail Project'}
                   >
+                    <td className="font-semibold">
+                      {item.sheetId}
+                      {item.isDuplicateId && (
+                        <span style={{ marginLeft: '6px', fontSize: '11px', color: '#dc2626', fontWeight: 'bold' }}>
+                          (DUP)
+                        </span>
+                      )}
+                    </td>
                     <td className="font-semibold">{item.projectName}</td>
                     <td>{item.phase}</td>
                     <td>{item.status}</td>
@@ -532,7 +534,7 @@ const Project = ({
                 ))
               ) : (
                 <tr>
-                  <td colSpan="7" className="table-empty">Data tidak ditemukan.</td>
+                  <td colSpan="8" className="table-empty">Data tidak ditemukan.</td>
                 </tr>
               )}
             </tbody>
