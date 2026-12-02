@@ -5,9 +5,24 @@ const {
     aggregateProjectStatus,
     calculateDashboardMetrics,
     getProjectStatusCounts,
+    parseDate,
     processTask,
     summarizeProjects
 } = require('../src/services/projectService');
+
+test('parses spreadsheet dates consistently as day/month/year, including two-digit years', () => {
+    const shortYearDate = parseDate('9/11/26');
+    const longYearDate = parseDate('18/11/2026');
+
+    assert.equal(shortYearDate.getFullYear(), 2026);
+    assert.equal(shortYearDate.getMonth(), 10);
+    assert.equal(shortYearDate.getDate(), 9);
+    assert.equal(longYearDate.getFullYear(), 2026);
+    assert.equal(longYearDate.getMonth(), 10);
+    assert.equal(longYearDate.getDate(), 18);
+    assert.equal(parseDate('31/02/2026'), null);
+    assert.equal(parseDate('2026-02-31'), null);
+});
 
 test('preserves sheet IDs and groups repeated Project IDs with their Task ID rows', () => {
     const tasks = [
@@ -152,6 +167,101 @@ test('counts Due Soon task rows only for Planning tasks ending within ten days',
 
     assert.equal(metrics.dueSoon, 3);
     assert.equal(dashboardMetrics.dueSoon, 3);
+});
+
+test('Due Soon conditions include Planning tasks only and count unique matching projects', () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const dateAfterDays = (days) => {
+        const date = new Date(today);
+        date.setDate(date.getDate() + days);
+        return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+    };
+    const tasks = [
+        processTask({
+            'Project ID': 'CMP-01',
+            'Task ID': 'CMP-01-T008',
+            'Project Name': 'Vantage',
+            Status: 'On Going',
+            'Plan End': dateAfterDays(2)
+        }),
+        processTask({
+            'Project ID': 'DAQAJ-01',
+            'Task ID': 'DAQAJ-01-T001',
+            'Project Name': 'Report Vantage',
+            Status: 'On Going',
+            'Plan End': dateAfterDays(2)
+        }),
+        processTask({
+            'Project ID': 'DAQAJ-01',
+            'Task ID': 'DAQAJ-01-T002',
+            'Project Name': 'Report Vantage',
+            Status: 'Planning',
+            'Plan End': dateAfterDays(3)
+        }),
+        processTask({
+            'Project ID': 'DAQAJ-01',
+            'Task ID': 'DAQAJ-01-T003',
+            'Project Name': 'Report Vantage',
+            Status: 'Planning',
+            'Plan End': dateAfterDays(4)
+        }),
+        processTask({
+            'Project ID': 'CMP2-01',
+            'Task ID': 'CMP2-01-T001',
+            'Project Name': 'Outside window',
+            Status: 'Planning',
+            'Plan End': dateAfterDays(18)
+        }),
+        processTask({
+            'Project ID': 'CMP2-01',
+            'Task ID': 'CMP2-01-T002',
+            'Project Name': 'Outside window',
+            Status: 'Planning',
+            'Plan End': dateAfterDays(49)
+        }),
+        processTask({
+            'Project ID': 'CMP2-01',
+            'Task ID': 'CMP2-01-T003',
+            'Project Name': 'Outside window',
+            Status: 'Planning',
+            'Plan End': dateAfterDays(68)
+        })
+    ];
+    const projects = summarizeProjects(tasks);
+    const dueSoonProjects = projects.filter((project) =>
+        project.tasks.some((task) => task.condition === 'Due Soon')
+    );
+
+    assert.deepEqual(
+        tasks.map((task) => task.condition),
+        ['On Track', 'On Track', 'Due Soon', 'Due Soon', 'On Track', 'On Track', 'On Track']
+    );
+    assert.equal(calculateDashboardMetrics(tasks).dueSoon, 2);
+    assert.deepEqual(dueSoonProjects.map((project) => project.projectId), ['DAQAJ-01']);
+    assert.equal(dueSoonProjects[0].projectName, 'Report Vantage');
+    assert.equal(dueSoonProjects[0].tasks.length, 3);
+    assert.equal(dueSoonProjects[0].tasks.filter((task) => task.condition === 'Due Soon').length, 2);
+});
+
+test('keeps past non-Completed tasks Delayed and Completed tasks out of Due Soon', () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const asDayFirstDate = (date) =>
+        `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+
+    assert.equal(
+        processTask({ Status: 'Planning', 'Plan End': asDayFirstDate(yesterday) }).condition,
+        'Delayed'
+    );
+    assert.equal(
+        processTask({ Status: 'Completed', 'Plan End': asDayFirstDate(tomorrow) }).condition,
+        'On Track'
+    );
 });
 
 test('aggregates the supplied Master Timeline sample statuses by Project ID', () => {

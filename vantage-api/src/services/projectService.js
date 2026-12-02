@@ -23,7 +23,8 @@ const getProjectGroupKey = (row) => {
 };
 
 const isTaskDueSoon = (task) => {
-    if (getValue(task, 'Status') !== 'Planning') return false;
+    const status = getValue(task, 'computedStatus') || getValue(task, 'Status');
+    if (status !== 'Planning') return false;
 
     const planEnd = getValue(task, 'Plan End');
     const isoDateMatch = planEnd.match(/^(\d{4})-(\d{2})-(\d{2})(?:T|$)/);
@@ -102,20 +103,33 @@ const parseDate = (value) => {
     if (value == null || String(value).trim() === '') return null;
 
     const dateString = String(value).trim();
-    const dayFirstMatch = dateString.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const dayFirstMatch = dateString.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
     let date;
 
     if (dayFirstMatch) {
         const day = Number(dayFirstMatch[1]);
         const month = Number(dayFirstMatch[2]);
-        const year = Number(dayFirstMatch[3]);
+        const yearText = dayFirstMatch[3];
+        const year = yearText.length === 2 ? 2000 + Number(yearText) : Number(yearText);
         date = new Date(year, month - 1, day);
 
         if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
             return null;
         }
     } else {
-        date = new Date(dateString);
+        const isoDateMatch = dateString.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:T|$)/);
+        if (isoDateMatch) {
+            const year = Number(isoDateMatch[1]);
+            const month = Number(isoDateMatch[2]);
+            const day = Number(isoDateMatch[3]);
+            date = new Date(year, month - 1, day);
+
+            if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+                return null;
+            }
+        } else {
+            date = new Date(dateString);
+        }
         if (Number.isNaN(date.getTime())) return null;
     }
 
@@ -191,7 +205,11 @@ const processTask = (row) => {
         daysRemaining = getDaysDifference(planEnd);
         if (daysRemaining !== null && daysRemaining < 0) {
             condition = 'Delayed';
-        } else if (daysRemaining !== null && daysRemaining <= 10) {
+        } else if (
+            computedStatus === 'Planning' &&
+            daysRemaining !== null &&
+            daysRemaining <= 10
+        ) {
             condition = 'Due Soon';
         }
     }

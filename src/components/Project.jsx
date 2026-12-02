@@ -271,7 +271,9 @@ const Project = ({
       if (normalizedSelectedStatus === 'due soon') {
         result = result.filter(item => projectHasTask(
           item,
-          task => task.condition.toLowerCase() === 'due soon'
+          task =>
+            String(task.baseStatus).toLowerCase() === 'planning' &&
+            String(task.condition).toLowerCase() === 'due soon'
         ));
       } else {
         result = result.filter(item => item.projectStatus.toLowerCase() === normalizedSelectedStatus);

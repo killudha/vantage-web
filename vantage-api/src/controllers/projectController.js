@@ -1,7 +1,8 @@
 const { fetchSheetData } = require('../services/sheetService');
 const {
     addAggregatedProjectStatuses,
-    getProjectStatusCounts
+    getProjectStatusCounts,
+    parseDate
 } = require('../services/projectService');
 
 // In-Memory Cache Setup
@@ -14,19 +15,8 @@ const parseDateValue = (dateString) => {
     const str = String(dateString).trim();
     if (!str || str === '-') return null;
 
-    let parsedDate;
-    if (str.includes('/')) {
-        const parts = str.split('/');
-        if (parts.length !== 3) return null;
-        const day = parseInt(parts[0], 10);
-        const month = parseInt(parts[1], 10) - 1;
-        const year = parseInt(parts[2], 10);
-        parsedDate = new Date(year, month, day);
-    } else {
-        parsedDate = new Date(str);
-    }
-
-    if (Number.isNaN(parsedDate.getTime())) return null;
+    const parsedDate = parseDate(str);
+    if (!parsedDate) return null;
     parsedDate.setHours(0, 0, 0, 0);
     return parsedDate;
 };
@@ -92,7 +82,12 @@ const getProjects = async (req, res) => {
                     if (!sheetDisplayStatus && baseStatus === 'Planning') {
                         displayStatus = 'Delayed';
                     }
-                } else if (daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= 10) {
+                } else if (
+                    baseStatus === 'Planning' &&
+                    daysRemaining !== null &&
+                    daysRemaining >= 0 &&
+                    daysRemaining <= 10
+                ) {
                     condition = 'Due Soon';
                 }
             }
