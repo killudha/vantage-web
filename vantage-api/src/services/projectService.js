@@ -22,6 +22,30 @@ const getProjectGroupKey = (row) => {
     return projectName ? `name:${projectName.toLowerCase()}` : '';
 };
 
+const isTaskDueSoon = (task) => {
+    if (getValue(task, 'Status') !== 'Planning') return false;
+
+    const planEnd = getValue(task, 'Plan End');
+    const isoDateMatch = planEnd.match(/^(\d{4})-(\d{2})-(\d{2})(?:T|$)/);
+    if (isoDateMatch) {
+        const [, yearText, monthText, dayText] = isoDateMatch;
+        const year = Number(yearText);
+        const month = Number(monthText);
+        const day = Number(dayText);
+        const date = new Date(year, month - 1, day);
+        if (
+            date.getFullYear() !== year ||
+            date.getMonth() !== month - 1 ||
+            date.getDate() !== day
+        ) {
+            return false;
+        }
+    }
+
+    const daysRemaining = getDaysDifference(planEnd);
+    return daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= 10;
+};
+
 const getTaskProjectStatus = (task) => {
     const status = getValue(task, 'Status').toLowerCase();
     if (status === 'delayed') return 'Delayed';
@@ -68,7 +92,7 @@ const getProjectStatusCounts = (tasks) => {
     const uniqueStatuses = Array.from(projectStatuses.values());
     return {
         onGoing: uniqueStatuses.filter((status) => status === 'On Going' || status === 'Planning').length,
-        dueSoon: tasks.filter((task) => getValue(task, 'condition') === 'Due Soon').length,
+        dueSoon: tasks.filter(isTaskDueSoon).length,
         delayed: uniqueStatuses.filter((status) => status === 'Delayed').length,
         completed: uniqueStatuses.filter((status) => status === 'Completed').length
     };
@@ -279,14 +303,9 @@ const calculateDashboardMetrics = (allTasks, filteredTasks = allTasks) => {
         if (project.projectStatus === 'Delayed') {
             metrics.delayed += 1;
         }
-        metrics.dueSoon += matchingTasks.filter((task) =>
-            task.computedStatus !== 'Completed' &&
-            task.condition === 'Due Soon' &&
-            task.daysRemaining !== null &&
-            task.daysRemaining >= 0 &&
-            task.daysRemaining <= 10
-        ).length;
     });
+
+    metrics.dueSoon = filteredTasks.filter(isTaskDueSoon).length;
 
     return metrics;
 };

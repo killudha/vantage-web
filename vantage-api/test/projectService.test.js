@@ -126,6 +126,34 @@ test('counts distinct delayed projects instead of delayed task rows', () => {
     assert.equal(calculateDashboardMetrics(dashboardTasks).delayed, 2);
 });
 
+test('counts Due Soon task rows only for Planning tasks ending within ten days', () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const dateAfterDays = (days) => {
+        const date = new Date(today);
+        date.setDate(date.getDate() + days);
+        return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+    };
+    const rows = [
+        { 'Project ID': 'FD-01', Status: 'Planning', 'Plan End': dateAfterDays(3), condition: 'On Track' },
+        { 'Project ID': 'FD-01', Status: 'Planning', 'Plan End': dateAfterDays(10), condition: 'On Track' },
+        { 'Project ID': 'FD-02', Status: 'Planning', 'Plan End': dateAfterDays(0), condition: 'Delayed' },
+        { 'Project ID': 'FD-03', Status: 'Planning', 'Plan End': dateAfterDays(11), condition: 'Due Soon' },
+        { 'Project ID': 'FD-04', Status: 'On Going', 'Plan End': dateAfterDays(3), condition: 'Due Soon' },
+        { 'Project ID': 'FD-05', Status: 'Delayed', 'Plan End': dateAfterDays(3), condition: 'Due Soon' },
+        { 'Project ID': 'FD-06', Status: 'Completed', 'Plan End': dateAfterDays(3), condition: 'Due Soon' },
+        { 'Project ID': 'FD-07', Status: 'Planning', 'Plan End': '', condition: 'Due Soon' },
+        { 'Project ID': 'FD-08', Status: 'Planning', 'Plan End': 'invalid date', condition: 'Due Soon' },
+        { 'Project ID': 'FD-09', Status: 'Planning', 'Plan End': '2026-02-31', condition: 'Due Soon' }
+    ];
+
+    const metrics = getProjectStatusCounts(rows);
+    const dashboardMetrics = calculateDashboardMetrics(rows);
+
+    assert.equal(metrics.dueSoon, 3);
+    assert.equal(dashboardMetrics.dueSoon, 3);
+});
+
 test('aggregates the supplied Master Timeline sample statuses by Project ID', () => {
     const sampleRows = [
         ...Array.from({ length: 3 }, (_, index) => ({
