@@ -5,6 +5,75 @@ const getValue = (row, key) => {
     return value == null ? '' : String(value).trim();
 };
 
+const getProjectId = (row) => {
+    const projectId = row && (row['Project ID'] ?? row.projectId);
+    return projectId == null ? '' : String(projectId);
+};
+
+const getProjectName = (row) =>
+    getValue(row, 'Project Name') || getValue(row, 'Title') || getValue(row, 'Nama Project') ||
+    getValue(row, 'projectName');
+
+const getProjectGroupKey = (row) => {
+    const projectId = getProjectId(row);
+    if (projectId !== '') return `id:${projectId}`;
+
+    const projectName = getProjectName(row);
+    return projectName ? `name:${projectName.toLowerCase()}` : '';
+};
+
+const getTaskProjectStatus = (task) => {
+    const status = getValue(task, 'Status').toLowerCase();
+    if (status === 'delayed') return 'Delayed';
+    if (status === 'completed') return 'Completed';
+    if (status === 'on going') return 'On Going';
+    return 'Planning';
+};
+
+const aggregateProjectStatus = (tasks) => {
+    const statuses = tasks.map(getTaskProjectStatus);
+    if (statuses.includes('Delayed')) return 'Delayed';
+    if (statuses.length && statuses.every((status) => status === 'Completed')) return 'Completed';
+    if (statuses.includes('On Going') || statuses.includes('Completed')) return 'On Going';
+    return 'Planning';
+};
+
+const addAggregatedProjectStatuses = (tasks) => {
+    const tasksByProject = new Map();
+    tasks.forEach((task) => {
+        const key = getProjectGroupKey(task);
+        if (!key) return;
+        if (!tasksByProject.has(key)) tasksByProject.set(key, []);
+        tasksByProject.get(key).push(task);
+    });
+
+    const statusByProject = new Map();
+    tasksByProject.forEach((projectTasks, key) => {
+        statusByProject.set(key, aggregateProjectStatus(projectTasks));
+    });
+
+    return tasks.map((task) => {
+        const key = getProjectGroupKey(task);
+        return key ? { ...task, projectStatus: statusByProject.get(key) } : task;
+    });
+};
+
+const getProjectStatusCounts = (tasks) => {
+    const projectStatuses = new Map();
+    tasks.forEach((task) => {
+        const key = getProjectGroupKey(task);
+        if (key) projectStatuses.set(key, task.projectStatus);
+    });
+
+    const uniqueStatuses = Array.from(projectStatuses.values());
+    return {
+        onGoing: uniqueStatuses.filter((status) => status === 'On Going' || status === 'Planning').length,
+        dueSoon: tasks.filter((task) => getValue(task, 'condition') === 'Due Soon').length,
+        delayed: uniqueStatuses.filter((status) => status === 'Delayed').length,
+        completed: uniqueStatuses.filter((status) => status === 'Completed').length
+    };
+};
+
 const parseDate = (value) => {
     if (value == null || String(value).trim() === '') return null;
 
@@ -86,7 +155,9 @@ const processTask = (row) => {
     const normalizedRow = Object.fromEntries(
         Object.entries(row || {}).map(([key, value]) => [
             key,
-            typeof value === 'string' ? value.trim() : value
+            key === 'Project ID' || key === 'Task ID'
+                ? value
+                : typeof value === 'string' ? value.trim() : value
         ])
     );
     let daysRemaining = null;
@@ -112,25 +183,29 @@ const processTask = (row) => {
 };
 
 const summarizeProjects = (tasks) => {
-    const projectsByName = new Map();
+    const projectsById = new Map();
 
     tasks.forEach((task) => {
-        const projectName = getValue(task, 'Project Name');
-        if (!projectName) return;
+        const projectKey = getProjectGroupKey(task);
+        if (!projectKey) return;
 
-        const projectKey = projectName.toLowerCase();
-        if (!projectsByName.has(projectKey)) {
-            projectsByName.set(projectKey, { projectName, tasks: [] });
+        if (!projectsById.has(projectKey)) {
+            projectsById.set(projectKey, {
+                projectId: getProjectId(task),
+                projectName: getProjectName(task),
+                tasks: []
+            });
         }
-        projectsByName.get(projectKey).tasks.push(task);
+        const project = projectsById.get(projectKey);
+        if (!project.projectName) project.projectName = getProjectName(task);
+        project.tasks.push(task);
     });
 
-    return Array.from(projectsByName.values(), ({ projectName, tasks: projectTasks }) => {
+    return Array.from(projectsById.values(), ({ projectId, projectName, tasks: projectTasks }) => {
         const activeTasks = projectTasks.filter((task) => task.computedStatus === 'On Going');
         const planningTasks = projectTasks.filter((task) => task.computedStatus === 'Planning');
         const completedTasks = projectTasks.filter((task) => task.computedStatus === 'Completed');
         const allCompleted = completedTasks.length === projectTasks.length;
-        const allPlanning = planningTasks.length === projectTasks.length;
         const firstActiveIndex = projectTasks.findIndex((task) => task.computedStatus === 'On Going');
         const phaseTask = firstActiveIndex !== -1
             ? projectTasks[firstActiveIndex]
@@ -152,8 +227,9 @@ const summarizeProjects = (tasks) => {
         }, 'On Track');
 
         return {
+            projectId,
             projectName,
-            projectStatus: allCompleted ? 'Completed' : allPlanning ? 'Planning' : 'On Going',
+            projectStatus: aggregateProjectStatus(projectTasks),
             currentPhase: phaseTask ? getValue(phaseTask, 'Phase') : '',
             condition: activeTasks.length ? condition : null,
             activeTasks,
@@ -176,10 +252,9 @@ const calculateDashboardMetrics = (allTasks, filteredTasks = allTasks) => {
     const filteredTasksByProject = new Map();
 
     filteredTasks.forEach((task) => {
-        const projectName = getValue(task, 'Project Name');
-        if (!projectName) return;
+        const projectKey = getProjectGroupKey(task);
+        if (!projectKey) return;
 
-        const projectKey = projectName.toLowerCase();
         if (!filteredTasksByProject.has(projectKey)) {
             filteredTasksByProject.set(projectKey, []);
         }
@@ -195,15 +270,13 @@ const calculateDashboardMetrics = (allTasks, filteredTasks = allTasks) => {
     };
 
     projects.forEach((project) => {
-        const matchingTasks = filteredTasksByProject.get(project.projectName.toLowerCase());
+        const matchingTasks = filteredTasksByProject.get(getProjectGroupKey(project));
         if (!matchingTasks) return;
 
         if (project.projectStatus === 'Planning') metrics.planning += 1;
         if (project.projectStatus === 'On Going') metrics.onGoing += 1;
         if (project.projectStatus === 'Completed') metrics.completed += 1;
-        if (matchingTasks.some((task) =>
-            task.computedStatus !== 'Completed' && task.condition === 'Delayed'
-        )) {
+        if (project.projectStatus === 'Delayed') {
             metrics.delayed += 1;
         }
         metrics.dueSoon += matchingTasks.filter((task) =>
@@ -219,7 +292,11 @@ const calculateDashboardMetrics = (allTasks, filteredTasks = allTasks) => {
 };
 
 module.exports = {
+    addAggregatedProjectStatuses,
+    aggregateProjectStatus,
     getDaysDifference,
+    getProjectGroupKey,
+    getProjectStatusCounts,
     parseDate,
     processTask,
     summarizeProjects,

@@ -61,6 +61,9 @@ GROQ_API_KEY=your_groq_api_key
 
 > ⚠️ Never commit your `.env` file. Make sure it is listed in `.gitignore`.
 
+The backend reads Project ID and Task ID directly from the Master Timeline sheet.
+These sheet values are the source of truth; Vantage does not generate or modify them.
+
 ## ▶️ Running the Project
 
 The frontend and backend run separately, so you will need **two terminal windows**.

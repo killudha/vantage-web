@@ -422,26 +422,30 @@ const Dashboard = ({
         const rawData = response.data.data || [];
 
         const formattedData = rawData.map((row, index) => {
-          const rawId = row['ID'] || row['id'] || '';
-          const cleanId = String(rawId).trim();
+          const rawId = row['Task ID'] ?? '';
+          const cleanId = rawId == null ? '' : String(rawId);
           const baseStatus = row.computedStatus || row['Status'] || 'On Going';
           const condition = row.condition || 'On Track';
           const effectiveStatus = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
           const effectiveStatusLower = String(effectiveStatus).toLowerCase();
           const conditionLower = String(condition).toLowerCase();
 
+          const projectStatus = String(row.projectStatus || row['Status'] || effectiveStatus);
+          const projectStatusLower = projectStatus.toLowerCase();
           let statusType = 'ongoing-yellow';
           let dueText = null;
           const daysRem = row.daysRemaining !== undefined && row.daysRemaining !== null ? Number(row.daysRemaining) : null;
 
           if (effectiveStatusLower === 'delayed' || conditionLower === 'delayed') {
-            statusType = 'delayed';
             dueText = (daysRem !== null && daysRem < 0) ? `Delayed for ${Math.abs(daysRem)} days` : 'Delayed';
-          } else if (effectiveStatusLower === 'completed') {
-            statusType = 'completed';
           } else if (conditionLower === 'due soon' || (daysRem !== null && daysRem >= 0 && daysRem <= 10)) {
-            statusType = 'ongoing-orange';
             dueText = daysRem !== null ? `${daysRem} Days Remaining` : 'Due Soon';
+          }
+
+          if (projectStatusLower === 'delayed') statusType = 'delayed';
+          else if (projectStatusLower === 'completed') statusType = 'completed';
+          else if (conditionLower === 'due soon' || (daysRem !== null && daysRem >= 0 && daysRem <= 10)) {
+            statusType = 'ongoing-orange';
           }
 
           const commColValue = String(
@@ -457,14 +461,17 @@ const Dashboard = ({
           return {
             id: cleanId ? `${cleanId}_${index}` : `ROW_${index}`,
             sheetId: cleanId || '-',
+            projectId: row['Project ID'] == null ? '' : String(row['Project ID']),
+            taskId: cleanId,
             projectName: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
             title: row['Project Name'] || row['Title'] || row['Nama Project'] || 'Disney + Project',
             priority: String(row['Priority'] ?? row['priority'] ?? '1'),
             plannedEnd: row['Plan End'] || row['Planned End'] || '28/09/2026',
             actualEnd: row['Actual End'] || '-',
-            status: effectiveStatus,
+            status: projectStatus,
             baseStatus,
             condition,
+            projectStatus,
             taskProgress: taskProgressText,
             statusType,
             due: dueText,
@@ -476,11 +483,12 @@ const Dashboard = ({
 
         setAllProjects(formattedData);
 
+        const apiMetrics = response.data.metrics || {};
         const computedMetrics = {
-          ongoing: formattedData.filter(item => item.status.toLowerCase() === 'on going' || item.status.toLowerCase() === 'planning').length,
-          delayed: formattedData.filter(item => item.status.toLowerCase() === 'delayed' || item.condition.toLowerCase() === 'delayed').length,
-          dueSoon: formattedData.filter(item => item.condition.toLowerCase() === 'due soon').length,
-          completed: formattedData.filter(item => item.status.toLowerCase() === 'completed').length
+          ongoing: Number(apiMetrics.onGoing || 0),
+          delayed: Number(apiMetrics.delayed || 0),
+          dueSoon: Number(apiMetrics.dueSoon || 0),
+          completed: Number(apiMetrics.completed || 0)
         };
 
         setStatsCount(computedMetrics);
@@ -555,6 +563,16 @@ const Dashboard = ({
     const defaultPriorities = ['1', '2', '3'];
     const dataPriorities = (projectList || []).map(p => p.priority).filter(Boolean);
     return Array.from(new Set([...defaultPriorities, ...dataPriorities])).sort();
+  };
+
+  const navigateToDelayedProjects = () => {
+    if (!onNavigate) return;
+    const projectScope = Array.from(new Set(allProjects
+      .filter((project) => project.projectStatus === 'Delayed')
+      .map((project) => project.projectId
+        ? `id:${project.projectId}`
+        : `name:${String(project.projectName).trim().toLowerCase()}`)));
+    onNavigate('projects', 'Delayed', projectScope);
   };
 
   const filteredCommercial = commercialProjects.filter(item => {
@@ -1020,7 +1038,7 @@ const Dashboard = ({
                   <span className="stat-value">{loading ? '...' : statsCount.delayed}</span>
                   <button
                     className="view-all-btn"
-                    onClick={() => onNavigate && onNavigate('projects', 'Delayed')}
+                    onClick={navigateToDelayedProjects}
                   >
                     View All
                   </button>

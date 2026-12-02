@@ -1,4 +1,8 @@
 const { fetchSheetData } = require('../services/sheetService');
+const {
+    addAggregatedProjectStatuses,
+    getProjectStatusCounts
+} = require('../services/projectService');
 
 // In-Memory Cache Setup
 let cachedProjects = null;
@@ -106,6 +110,8 @@ const getProjects = async (req, res) => {
             };
         });
 
+        processedProjects = addAggregatedProjectStatuses(processedProjects);
+
         // 6. Filter Rentang Tanggal
         if (startDate && endDate) {
             const start = new Date(startDate);
@@ -126,13 +132,8 @@ const getProjects = async (req, res) => {
             processedProjects = processedProjects.filter(p => p['Highlight Project'] === highlight);
         }
 
-        // Kalkulasi Metrik yang Konsisten dengan displayStatus & condition
-        const metrics = {
-            onGoing: processedProjects.filter(p => p.displayStatus === 'On Going' || p.displayStatus === 'Planning').length,
-            dueSoon: processedProjects.filter(p => p.condition === 'Due Soon').length,
-            delayed: processedProjects.filter(p => p.displayStatus === 'Delayed' || p.condition === 'Delayed').length,
-            completed: processedProjects.filter(p => p.displayStatus === 'Completed').length,
-        };
+        // Project metrics use the projectStatus aggregated from the sheet's Status column.
+        const metrics = getProjectStatusCounts(processedProjects);
 
         res.status(200).json({
             success: true,

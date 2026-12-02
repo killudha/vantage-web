@@ -28,6 +28,7 @@ const Project = ({
   sidebarCollapsed,
   onToggleSidebar,
   initialStatusFilter = 'All Statuses',
+  initialProjectScope = null,
   userName,
   userAvatar,
   onUpdateProfile 
@@ -83,6 +84,7 @@ const Project = ({
   const [selectedPm, setSelectedPm] = useState('All PM');
   const [selectedPhase, setSelectedPhase] = useState('All Phases');
   const [selectedStatus, setSelectedStatus] = useState(initialStatusFilter || 'All Statuses');
+  const [projectScope, setProjectScope] = useState(initialProjectScope);
 
   // Toggle tampilan List vs Cards (sesuai referensi gambar)
   const [viewMode, setViewMode] = useState('list');
@@ -91,7 +93,8 @@ const Project = ({
 
   useEffect(() => {
     setSelectedStatus(initialStatusFilter || 'All Statuses');
-  }, [initialStatusFilter]);
+    setProjectScope(initialProjectScope);
+  }, [initialStatusFilter, initialProjectScope]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -127,8 +130,8 @@ const Project = ({
           const duplicateIds = new Set();
 
           const formattedData = rawData.map((row, index) => {
-            const rawId = row['ID'] || row['id'] || '';
-            const cleanId = String(rawId).trim();
+            const rawId = row['Task ID'] ?? '';
+            const cleanId = rawId == null ? '' : String(rawId);
             const baseKey = cleanId || `ROW-${index + 1}`;
 
             seenIdCounts[baseKey] = (seenIdCounts[baseKey] || 0) + 1;
@@ -148,16 +151,20 @@ const Project = ({
             const baseStatus = row.computedStatus || (rawStatusText || 'On Going');
             const condition = row.condition || 'On Track';
             const statusVal = row.displayStatus || ((baseStatus === 'Planning' && condition === 'Delayed') ? 'Delayed' : baseStatus);
+            const projectStatus = String(row.projectStatus || rawStatusText || statusVal);
             
             return {
               id: uniqueKey,
               sheetId: cleanId || '-',
               isDuplicateId,
               rowNumber: index + 1,
+              projectId: row['Project ID'] == null ? '' : String(row['Project ID']),
+              taskId: cleanId,
               projectName: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
               title: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
               phase: String(phaseVal),
               status: String(statusVal),
+              projectStatus,
               baseStatus: String(baseStatus),
               condition: String(condition),
               priority: String(row['Priority'] ?? row['priority'] ?? '1'),
@@ -170,6 +177,36 @@ const Project = ({
             };
           });
 
+          const projectsById = new Map();
+          formattedData.forEach((task) => {
+            const projectKey = task.projectId
+              ? `id:${task.projectId}`
+              : `name:${task.projectName.trim().toLowerCase()}`;
+            if (!projectsById.has(projectKey)) {
+              projectsById.set(projectKey, {
+                ...task,
+                id: projectKey,
+                projectKey,
+                sheetId: task.projectId || task.taskId || '-',
+                status: task.projectStatus,
+                condition: task.condition,
+                taskRows: []
+              });
+            }
+
+            const project = projectsById.get(projectKey);
+            project.taskRows.push(task);
+            project.isDuplicateId = project.isDuplicateId || task.isDuplicateId;
+            if (task.condition.toLowerCase() === 'delayed') project.condition = 'Delayed';
+            else if (
+              task.condition.toLowerCase() === 'due soon' &&
+              project.condition.toLowerCase() !== 'delayed'
+            ) {
+              project.condition = 'Due Soon';
+            }
+          });
+          const groupedProjects = Array.from(projectsById.values());
+
           if (duplicateIds.size > 0) {
             console.warn('Terdeteksi ID duplikat pada data sheet:', Array.from(duplicateIds));
           }
@@ -180,8 +217,8 @@ const Project = ({
           setPmList(uniquePms);
           setPhaseList(uniquePhases);
 
-          setProjects(formattedData);
-          setFilteredProjects(formattedData);
+          setProjects(groupedProjects);
+          setFilteredProjects(groupedProjects);
         }
       } catch (err) {
         console.error('Gagal memuat data dari Backend:', err);
@@ -198,70 +235,86 @@ const Project = ({
 
   useEffect(() => {
     let result = [...projects];
+    const projectHasTask = (project, predicate) =>
+      (project.taskRows || [project]).some(predicate);
 
     if (searchQuery.trim() !== '') {
       const q = String(searchQuery).trim().toLowerCase();
       result = result.filter(item => 
         String(item.sheetId).toLowerCase().includes(q) ||
         String(item.projectName).toLowerCase().includes(q) ||
-        String(item.phase).toLowerCase().includes(q) ||
-        String(item.status).toLowerCase().includes(q) ||
-        String(item.pm).toLowerCase().includes(q)
+        projectHasTask(item, task =>
+          String(task.taskId).toLowerCase().includes(q) ||
+          String(task.phase).toLowerCase().includes(q) ||
+          String(task.status).toLowerCase().includes(q) ||
+          String(task.pm).toLowerCase().includes(q)
+        )
       );
     }
 
     if (selectedPm !== 'All PM') {
-      result = result.filter(item => String(item.pm).toLowerCase() === String(selectedPm).toLowerCase());
+      result = result.filter(item => projectHasTask(
+        item,
+        task => String(task.pm).toLowerCase() === String(selectedPm).toLowerCase()
+      ));
     }
 
     if (selectedPhase !== 'All Phases') {
-      result = result.filter(item => String(item.phase).toLowerCase() === String(selectedPhase).toLowerCase());
+      result = result.filter(item => projectHasTask(
+        item,
+        task => String(task.phase).toLowerCase() === String(selectedPhase).toLowerCase()
+      ));
     }
 
     if (selectedStatus !== 'All Statuses') {
       const normalizedSelectedStatus = selectedStatus.toLowerCase();
       if (normalizedSelectedStatus === 'due soon') {
-        result = result.filter(item => item.condition.toLowerCase() === 'due soon');
-      } else if (normalizedSelectedStatus === 'delayed') {
-        result = result.filter(item => item.status.toLowerCase() === 'delayed');
-      } else if (normalizedSelectedStatus === 'planning') {
-        result = result.filter(item => item.status.toLowerCase() === 'planning');
-      } else if (normalizedSelectedStatus === 'on going') {
-        result = result.filter(item => item.status.toLowerCase() === 'on going');
+        result = result.filter(item => projectHasTask(
+          item,
+          task => task.condition.toLowerCase() === 'due soon'
+        ));
       } else {
-        result = result.filter(item => item.status.toLowerCase() === normalizedSelectedStatus);
+        result = result.filter(item => item.projectStatus.toLowerCase() === normalizedSelectedStatus);
       }
+    }
+
+    if (Array.isArray(projectScope)) {
+      result = result.filter(item => projectScope.includes(item.projectKey));
     }
 
     if (dateStart) {
       result = result.filter(item => {
-        const strPlanStart = String(item.planStart);
-        if (!strPlanStart.includes('/')) return false;
-        const parts = strPlanStart.split('/');
-        if (parts.length === 3) {
-          const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
-          return itemDate >= new Date(dateStart);
-        }
-        return true;
+        return projectHasTask(item, task => {
+          const strPlanStart = String(task.planStart);
+          if (!strPlanStart.includes('/')) return false;
+          const parts = strPlanStart.split('/');
+          if (parts.length === 3) {
+            const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
+            return itemDate >= new Date(dateStart);
+          }
+          return true;
+        });
       });
     }
 
     if (dateEnd) {
       result = result.filter(item => {
-        const strPlanEnd = String(item.planEnd);
-        if (!strPlanEnd.includes('/')) return false;
-        const parts = strPlanEnd.split('/');
-        if (parts.length === 3) {
-          const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
-          return itemDate <= new Date(dateEnd);
-        }
-        return true;
+        return projectHasTask(item, task => {
+          const strPlanEnd = String(task.planEnd);
+          if (!strPlanEnd.includes('/')) return false;
+          const parts = strPlanEnd.split('/');
+          if (parts.length === 3) {
+            const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
+            return itemDate <= new Date(dateEnd);
+          }
+          return true;
+        });
       });
     }
 
     setFilteredProjects(result);
     setCurrentPage(1);
-  }, [searchQuery, dateStart, dateEnd, selectedPm, selectedPhase, selectedStatus, projects]);
+  }, [searchQuery, dateStart, dateEnd, selectedPm, selectedPhase, selectedStatus, projectScope, projects]);
 
   const totalPages = Math.ceil(filteredProjects.length / itemsPerPage) || 1;
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -285,6 +338,7 @@ const Project = ({
   const handleResetFilter = () => {
     setSelectedPhase('All Phases');
     setSelectedStatus('All Statuses');
+    setProjectScope(null);
     setSelectedPm('All PM');
     setDateStart('');
     setDateEnd('');
@@ -532,7 +586,10 @@ const Project = ({
               <select
                 aria-label="Filter Status"
                 value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
+                onChange={(e) => {
+                  setSelectedStatus(e.target.value);
+                  setProjectScope(null);
+                }}
                 className="pill-select-control"
               >
                 <option value="All Statuses">Status</option>

@@ -19,6 +19,7 @@ const MainContent = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedProject, setSelectedProject] = useState(null);
   const [projectStatusFilter, setProjectStatusFilter] = useState('All Statuses');
+  const [projectStatusScope, setProjectStatusScope] = useState(null);
   // Tab asal sebelum membuka detail proyek, dipakai oleh tombol Kembali
   const [detailOrigin, setDetailOrigin] = useState('projects');
 
@@ -50,8 +51,9 @@ const MainContent = () => {
     });
   };
 
-  const handleNavigate = (tab, statusFilter = 'All Statuses') => {
+  const handleNavigate = (tab, statusFilter = 'All Statuses', projectScope = null) => {
     setProjectStatusFilter(statusFilter);
+    setProjectStatusScope(tab === 'projects' ? projectScope : null);
     setActiveTab(tab);
   };
 
@@ -95,6 +97,7 @@ const MainContent = () => {
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
           initialStatusFilter={projectStatusFilter}
+          initialProjectScope={projectStatusScope}
           userName={userName}
           userAvatar={userAvatar}
           onUpdateProfile={handleUpdateProfile}

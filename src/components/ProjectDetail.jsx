@@ -75,6 +75,7 @@ const ProjectDetail = ({
 
   const projectName =
     project?.projectName || project?.title || project?.rawData?.['Project Name'] || 'Project';
+  const projectId = project?.projectId ?? project?.rawData?.['Project ID'];
   const projectPM = projectManager || project?.pm || 'PM NAME';
 
   useEffect(() => {
@@ -102,7 +103,12 @@ const ProjectDetail = ({
         if (response.data?.success) {
           const allData = response.data.data || [];
 
+          const hasProjectId = projectId != null && String(projectId) !== '';
           const projectTasks = allData.filter((item) => {
+            if (hasProjectId) {
+              return String(item['Project ID'] ?? '') === String(projectId);
+            }
+
             const itemProjName = String(
               item['Project Name'] || item['Title'] || item['Nama Project'] || ''
             )
@@ -140,7 +146,9 @@ const ProjectDetail = ({
             });
 
             return {
-              id: index,
+              id: row['Task ID'] == null || String(row['Task ID']) === ''
+                ? `ROW_${index}`
+                : String(row['Task ID']),
               category: String(phaseVal || 'Back End'),
               title: String(taskVal || 'UAT'),
               desc: String(remarkVal || 'Tidak ada catatan.'),
@@ -178,7 +186,7 @@ const ProjectDetail = ({
     };
 
     fetchProjectDetails();
-  }, [project, projectName, onLogout]);
+  }, [project, projectId, projectName, onLogout]);
 
   const toggleColumnCollapse = (key) => {
     setCollapsedColumns((prev) => ({ ...prev, [key]: !prev[key] }));
