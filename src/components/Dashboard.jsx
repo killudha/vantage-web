@@ -12,6 +12,7 @@ import '../styles/Dashboard.css';
 import '../styles/ChatbotWidget.css';
 import '../styles/Chatbotanimations.css';
 import { RevealText, TypingDots } from './ChatParts';
+import { AIVisualRenderer } from './AIVisuals';
 import {
   FiGrid,
   FiFolder,
@@ -386,6 +387,9 @@ const Dashboard = ({
         sender: 'bot',
         text: botReplyText,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.'),
+        ...(Array.isArray(response.data?.visuals) && { visuals: response.data.visuals }),
+        ...(Array.isArray(response.data?.actions) && { actions: response.data.actions }),
+        ...(Array.isArray(response.data?.followUps) && { followUps: response.data.followUps }),
         ...(response.data?.success === true && Array.isArray(response.data.projectRefs) && response.data.projectRefs.length > 0 && {
           projectRefs: response.data.projectRefs
         })
@@ -840,6 +844,32 @@ const Dashboard = ({
                             msg.text
                           )}
                         </p>
+
+                        {isBot && Array.isArray(msg.visuals) && msg.visuals.length > 0 && (
+                          <AIVisualRenderer
+                            visuals={msg.visuals}
+                            onOpenProjectById={(projectId) => {
+                              const project = projectById.get(String(projectId).trim()) ||
+                                allProjects.find((item) => String(item.projectId).trim() === String(projectId).trim());
+                              if (project && onSelectProject) onSelectProject(project);
+                            }}
+                          />
+                        )}
+
+                        {isBot && Array.isArray(msg.followUps) && msg.followUps.length > 0 && (
+                          <div className="ai-follow-up-list">
+                            {msg.followUps.map((followUp) => (
+                              <button
+                                key={followUp}
+                                type="button"
+                                className="vantage-chip"
+                                onClick={() => handleSendChatMessage(followUp)}
+                              >
+                                {followUp}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                         {isBot && onSelectProject && projects.length > 0 && (
                           <div

@@ -52,20 +52,100 @@ const tools = [
   {
     type: 'function',
     function: {
-      name: 'getDashboardProjects',
+      name: 'getDashboardSummary',
       description:
-        'Mengambil ringkasan proyek beserta status keseluruhan, phase saat ini, task aktif, progress, next task, kondisi timeline dan daftar task berurutan. ' +
-        'Panggil tool ini setiap kali pertanyaan user butuh data proyek.',
+        'Retrieve accurate portfolio totals: projects, tasks, project statuses, due-soon tasks, highlights, and commercial split.',
       parameters: {
         type: 'object',
-        properties: {
-          statusFilter: {
-            type: 'string',
-            enum: ['All', 'Planning', 'On Going', 'Completed', 'Delayed', 'Due Soon'],
-            description: 'Filter status proyek. Default "All".'
-          }
-        }
+        properties: {}
       }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'searchProjects',
+      description: 'Search unique projects by name, ID, PM, status, phase, priority, commercial type, or highlight.',
+      parameters: { type: 'object', properties: {
+        projectName: { type: 'string' }, projectId: { type: 'string' },
+        projectManager: { type: 'string' }, status: { type: 'string' },
+        phase: { type: 'string' }, priority: { type: 'string' },
+        commercial: { type: 'string' }, highlight: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'getProjectDetails',
+      description: 'Get complete details for one specific project using project ID or project name.',
+      parameters: { type: 'object', properties: {
+        projectId: { type: 'string' }, projectName: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'searchTasks',
+      description: 'Search individual task rows by task ID, task name, project, PM, PIC, status, phase, or plan dates.',
+      parameters: { type: 'object', properties: {
+        taskId: { type: 'string' }, taskName: { type: 'string' }, projectId: { type: 'string' },
+        projectName: { type: 'string' }, pic: { type: 'string' }, projectManager: { type: 'string' },
+        status: { type: 'string' }, phase: { type: 'string' }, planStart: { type: 'string' }, planEnd: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'getDeadlineTasks',
+      description: 'Get delayed, overdue, due-today, due-this-week, due-soon, or date-range task deadlines.',
+      parameters: { type: 'object', properties: {
+        deadlineType: { type: 'string', enum: ['delayed', 'dueSoon', 'today', 'thisWeek', 'overdue', 'range'] },
+        projectId: { type: 'string' }, projectName: { type: 'string' }, projectManager: { type: 'string' },
+        startDate: { type: 'string' }, endDate: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'compareProjects',
+      description: 'Compare two or more projects by status, progress, task counts, manager, priority, complexity, and timeline.',
+      parameters: { type: 'object', properties: {
+        projectIds: { type: 'array', items: { type: 'string' } },
+        projectNames: { type: 'array', items: { type: 'string' } },
+        projectManager: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'analyzeWorkload',
+      description: 'Analyze workload by project manager or PIC without inflating shared PIC task assignments.',
+      parameters: { type: 'object', properties: {
+        dimension: { type: 'string', enum: ['pm', 'pic', 'both'] }, name: { type: 'string' }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'getPortfolioAnalytics',
+      description: 'Get unique-project distributions by status, phase, priority, complexity, commercial type, or PM.',
+      parameters: { type: 'object', properties: {
+        dimension: { type: 'string', enum: ['status', 'phase', 'priority', 'complexity', 'commercial', 'pm'] }
+      } }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'getProjectInsights',
+      description: 'Return only data-backed observations about delays, deadlines, incomplete work, workload concentration, progress, and timeline inconsistencies.',
+      parameters: { type: 'object', properties: {} }
     }
   }
 ];
@@ -221,10 +301,379 @@ async function getNormalizedProjects(statusFilter = 'All', sourceFilter = 'All S
   }
 }
 
-// Registry: nama tool -> fungsi yang dijalankan.
-// Mau tambah tool baru? Cukup tambah di `tools` di atas + satu entri di sini.
+const valueOf = (row, key) => row && row[key] != null ? String(row[key]).trim() : '';
+const uniqueProjectsFromTasks = (tasks) => summarizeProjects(tasks);
+const projectRowMatches = (project, args = {}) => {
+  const hay = [
+    [project.projectName, args.projectName],
+    [project.projectId, args.projectId],
+    [project.projectManager, args.projectManager],
+    [project.projectStatus, args.status],
+    [project.currentPhase, args.phase],
+    [project.priority, args.priority],
+    [project.type, args.commercial],
+    [project.highlight, args.highlight]
+  ];
+  return hay.every(([value, needle]) => !needle || String(value || '').toLowerCase().includes(String(needle).trim().toLowerCase()));
+};
+const dateInJakarta = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+};
+const getPortfolioData = async (sourceFilter = 'All Sources') => {
+  let raw = await getCachedProjects();
+  raw = raw.map(processTask);
+  if (sourceFilter === 'Commercial') {
+    raw = raw.filter((task) => /^(?!.*non).*commercial/i.test(valueOf(task, 'Commercial / Non Commercial?')));
+  } else if (sourceFilter === 'Non-Commercial') {
+    raw = raw.filter((task) => /non/i.test(valueOf(task, 'Commercial / Non Commercial?')));
+  } else if (sourceFilter === 'Delayed Only') {
+    raw = raw.filter((task) => task.condition === 'Delayed');
+  }
+  return raw;
+};
+const projectToRecord = (project) => ({
+  projectId: project.projectId,
+  projectName: project.projectName,
+  projectManager: project.projectManager,
+  status: project.projectStatus,
+  phase: project.currentPhase,
+  complexity: valueOf(project.tasks[0], 'Complexity'),
+  priority: project.priority,
+  commercial: project.type,
+  highlight: project.highlight,
+  progress: project.progress,
+  progressPercent: project.progress.total ? Math.round(project.progress.completed / project.progress.total * 100) : 0,
+  taskCount: project.tasks.length,
+  planningTasks: project.tasks.filter((task) => task.computedStatus === 'Planning').length,
+  onGoingTasks: project.tasks.filter((task) => task.computedStatus === 'On Going').length,
+  delayedTasks: project.tasks.filter((task) => task.computedStatus === 'Delayed' || task.condition === 'Delayed').length,
+  completedTasks: project.progress.completed,
+  planStart: valueOf(project.tasks[0], 'Plan Start'),
+  planEnd: valueOf(project.tasks.find((task) => task.computedStatus !== 'Completed') || project.tasks[project.tasks.length - 1], 'Plan End')
+});
+const taskToRecord = (task, project) => ({
+  taskId: valueOf(task, 'Task ID') || valueOf(task, 'taskId'),
+  taskName: valueOf(task, 'Task / Step'),
+  projectId: valueOf(task, 'Project ID') || valueOf(task, 'projectId'),
+  projectName: project ? project.projectName : valueOf(task, 'Project Name'),
+  projectManager: task.projectManager,
+  pic: task.pic,
+  status: task.computedStatus,
+  phase: valueOf(task, 'Phase'),
+  planStart: valueOf(task, 'Plan Start'),
+  planEnd: valueOf(task, 'Plan End'),
+  actualStart: valueOf(task, 'Actual Start'),
+  actualEnd: valueOf(task, 'Actual End'),
+  remarks: valueOf(task, 'Remarks') || valueOf(task, 'Remark'),
+  backlog: valueOf(task, 'Backlog?'),
+  daysRemaining: task.daysRemaining
+});
+
+const handlers = {
+  getDashboardSummary: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks);
+    const records = projects.map(projectToRecord);
+    const highlightIds = new Set(projects.filter((p) => /^yes$/i.test(valueOf(p.tasks[0], 'Highlight Project'))).map((p) => p.projectId));
+    return {
+      success: true,
+      summary: {
+        totalProjects: new Set(projects.map((p) => p.projectId).filter(Boolean)).size || projects.length,
+        totalTasks: tasks.length,
+        planningProjects: records.filter((p) => p.status === 'Planning').length,
+        onGoingProjects: records.filter((p) => p.status === 'On Going').length,
+        delayedProjects: records.filter((p) => p.status === 'Delayed').length,
+        completedProjects: records.filter((p) => p.status === 'Completed').length,
+        tasksDueSoon: tasks.filter((task) => task.computedStatus === 'Planning' && task.condition === 'Due Soon').length,
+        highlightProjects: highlightIds.size,
+        commercialProjects: records.filter((p) => !/non/i.test(p.commercial)).length,
+        nonCommercialProjects: records.filter((p) => /non/i.test(p.commercial)).length
+      }
+    };
+  },
+  searchProjects: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks).filter((p) => projectRowMatches(p, args)).map(projectToRecord);
+    return { success: true, count: projects.length, projects, tableKind: 'projects' };
+  },
+  getProjectDetails: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    let projects = uniqueProjectsFromTasks(tasks);
+    projects = projects.filter((project) => {
+      if (args.projectId) return String(project.projectId).toLowerCase().includes(String(args.projectId).toLowerCase());
+      if (args.projectName) return String(project.projectName).toLowerCase().includes(String(args.projectName).toLowerCase());
+      return false;
+    });
+    if (projects.length === 0) return { success: true, count: 0, project: null };
+    if (projects.length > 1) return { success: true, ambiguous: true, count: projects.length, projects: projects.map(projectToRecord) };
+    const project = projects[0];
+    const record = projectToRecord(project);
+    return {
+      success: true,
+      project: {
+        ...record,
+        tasks: project.tasks.map((task) => taskToRecord(task, project))
+      }
+    };
+  },
+  searchTasks: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks);
+    const projectById = new Map(projects.map((project) => [project.projectId, project]));
+    const matched = tasks.filter((task) => {
+      const checks = [
+        [valueOf(task, 'Task ID'), args.taskId],
+        [valueOf(task, 'Task / Step'), args.taskName],
+        [valueOf(task, 'Project ID'), args.projectId],
+        [valueOf(task, 'Project Name'), args.projectName],
+        [task.pic, args.pic],
+        [task.projectManager, args.projectManager],
+        [task.computedStatus, args.status],
+        [valueOf(task, 'Phase'), args.phase],
+        [valueOf(task, 'Plan Start'), args.planStart],
+        [valueOf(task, 'Plan End'), args.planEnd]
+      ];
+      return checks.every(([value, needle]) => !needle || String(value).toLowerCase().includes(String(needle).toLowerCase()));
+    });
+    const records = matched.map((task) => taskToRecord(task, projectById.get(valueOf(task, 'Project ID'))));
+    return { success: true, count: records.length, tasks: records };
+  },
+  getDeadlineTasks: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks);
+    const projectById = new Map(projects.map((project) => [project.projectId, project]));
+    const type = String(args.deadlineType || 'dueSoon').toLowerCase();
+    const today = dateInJakarta();
+    const todayUtc = Date.parse(`${today}T00:00:00Z`);
+    let matched = tasks.filter((task) => {
+      const ownerProject = projectById.get(valueOf(task, 'Project ID'));
+      if (args.projectId && !String(valueOf(task, 'Project ID')).toLowerCase().includes(String(args.projectId).toLowerCase())) return false;
+      if (args.projectName && !String(ownerProject?.projectName || valueOf(task, 'Project Name')).toLowerCase().includes(String(args.projectName).toLowerCase())) return false;
+      if (args.projectManager && !String(task.projectManager).toLowerCase().includes(String(args.projectManager).toLowerCase())) return false;
+      return true;
+    });
+    matched = matched.filter((task) => {
+      const end = parseDate(valueOf(task, 'Plan End'));
+      const endUtc = end ? Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) : null;
+      if (type === 'today') return task.computedStatus !== 'Completed' && endUtc === todayUtc;
+      if (type === 'thisweek') {
+        if (endUtc == null) return false;
+        const day = new Date(todayUtc).getUTCDay();
+        const mondayOffset = day === 0 ? -6 : 1 - day;
+        const weekStart = todayUtc + mondayOffset * 86400000;
+        const weekEnd = weekStart + 6 * 86400000;
+        return endUtc >= weekStart && endUtc <= weekEnd;
+      }
+      if (type === 'overdue') return task.computedStatus !== 'Completed' && endUtc != null && endUtc < todayUtc;
+      if (type === 'delayed') return task.computedStatus === 'Delayed' || task.condition === 'Delayed';
+      if (type === 'range') {
+        const start = args.startDate ? parseDate(args.startDate) : null;
+        const endArg = args.endDate ? parseDate(args.endDate) : null;
+        if (!start || !endArg || endUtc == null) return false;
+        return endUtc >= Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()) &&
+          endUtc <= Date.UTC(endArg.getFullYear(), endArg.getMonth(), endArg.getDate());
+      }
+      return task.computedStatus === 'Planning' && task.condition === 'Due Soon';
+    });
+    const records = matched.map((task) => taskToRecord(task, projectById.get(valueOf(task, 'Project ID'))));
+    return { success: true, count: records.length, deadlineType: type, tasks: records };
+  },
+  compareProjects: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    let projects = uniqueProjectsFromTasks(tasks);
+    if (args.projectManager) projects = projects.filter((p) => String(p.projectManager).toLowerCase().includes(String(args.projectManager).toLowerCase()));
+    if (Array.isArray(args.projectIds) && args.projectIds.length) projects = projects.filter((p) => args.projectIds.some((id) => String(p.projectId).toLowerCase().includes(String(id).toLowerCase())));
+    if (Array.isArray(args.projectNames) && args.projectNames.length) projects = projects.filter((p) => args.projectNames.some((name) => String(p.projectName).toLowerCase().includes(String(name).toLowerCase())));
+    return { success: true, count: projects.length, projects: projects.map(projectToRecord) };
+  },
+  analyzeWorkload: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const dimension = args.dimension || 'both';
+    const summarize = (keyGetter) => {
+      const groups = new Map();
+      tasks.forEach((task) => {
+        const keys = keyGetter(task);
+        keys.forEach((name) => {
+          if (!name) return;
+          if (!groups.has(name)) groups.set(name, { name, assignedTasks: 0, projects: new Set(), planningTasks: 0, onGoingTasks: 0, delayedTasks: 0, completedTasks: 0 });
+          const group = groups.get(name);
+          group.assignedTasks += 1;
+          group.projects.add(valueOf(task, 'Project ID') || valueOf(task, 'Project Name'));
+          if (task.computedStatus === 'Planning') group.planningTasks += 1;
+          if (task.computedStatus === 'On Going') group.onGoingTasks += 1;
+          if (task.computedStatus === 'Delayed' || task.condition === 'Delayed') group.delayedTasks += 1;
+          if (task.computedStatus === 'Completed') group.completedTasks += 1;
+        });
+      });
+      return Array.from(groups.values()).map((group) => ({ ...group, uniqueProjects: group.projects.size, projects: undefined }))
+        .filter((item) => !args.name || item.name.toLowerCase().includes(String(args.name).toLowerCase()));
+    };
+    return {
+      success: true,
+      pm: dimension === 'pic' ? [] : summarize((task) => [task.projectManager]),
+      pic: dimension === 'pm' ? [] : summarize((task) => String(task.pic || 'Unassigned').split(/[,;&/]+/).map((name) => name.trim()).filter(Boolean)),
+      countingMethod: 'Task rows are counted once per assignment; shared PIC names contribute to each named person but do not split the underlying task row.'
+    };
+  },
+  getPortfolioAnalytics: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks);
+    const records = projects.map(projectToRecord);
+    const dimension = args.dimension || 'status';
+    const keyMap = {
+      status: 'status', phase: 'phase', priority: 'priority', complexity: 'complexity',
+      commercial: 'commercial', pm: 'projectManager'
+    };
+    const key = keyMap[dimension] || 'status';
+    const distribution = new Map();
+    records.forEach((project) => {
+      const label = String(project[key] || 'Not available').trim() || 'Not available';
+      distribution.set(label, (distribution.get(label) || 0) + 1);
+    });
+    return { success: true, dimension, count: records.length, distribution: Array.from(distribution, ([label, value]) => ({ label, value })) };
+  },
+  getProjectInsights: async (args, source) => {
+    const tasks = await getPortfolioData(source);
+    const projects = uniqueProjectsFromTasks(tasks);
+    const records = projects.map(projectToRecord);
+    const delayedProjects = records.filter((project) => project.status === 'Delayed');
+    const dueSoonTasks = tasks.filter((task) => task.computedStatus === 'Planning' && task.condition === 'Due Soon');
+    const incomplete = records.filter((project) => project.completedTasks < project.taskCount).sort((a, b) => (b.taskCount - b.completedTasks) - (a.taskCount - a.completedTasks));
+    const inconsistencies = tasks.filter((task) => {
+      const start = parseDate(valueOf(task, 'Plan Start'));
+      const end = parseDate(valueOf(task, 'Plan End'));
+      return start && end && end < start;
+    }).map((task) => ({ taskId: valueOf(task, 'Task ID'), taskName: valueOf(task, 'Task / Step'), projectId: valueOf(task, 'Project ID'), planStart: valueOf(task, 'Plan Start'), planEnd: valueOf(task, 'Plan End') }));
+    return {
+      success: true,
+      insights: {
+        delayedProjects: delayedProjects.map((project) => ({ projectId: project.projectId, projectName: project.projectName, delayedTasks: project.delayedTasks })),
+        dueSoonTaskCount: dueSoonTasks.length,
+        incompleteProjects: incomplete.slice(0, 10).map((project) => ({ projectId: project.projectId, projectName: project.projectName, incompleteTasks: project.taskCount - project.completedTasks })),
+        timelineInconsistencies: inconsistencies
+      }
+    };
+  }
+};
+
 const toolHandlers = {
-  getDashboardProjects: (args, sourceFilter) => getNormalizedProjects(args.statusFilter || 'All', sourceFilter)
+  getDashboardProjects: (args, sourceFilter) => getNormalizedProjects(args.statusFilter || 'All', sourceFilter),
+  ...handlers
+};
+
+const buildStructuredResponse = (toolResults) => {
+  const visuals = [];
+  const actions = [];
+  const followUps = [];
+  for (const result of toolResults) {
+    if (!result || typeof result !== 'object') continue;
+
+    if (result.projects && Array.isArray(result.projects)) {
+      if (result.tableKind === 'projects' || result.ambiguous) {
+        visuals.push({
+          type: 'table',
+          title: result.ambiguous ? 'Matching Projects' : 'Project Results',
+          columns: [
+            { key: 'projectId', label: 'Project ID' }, { key: 'projectName', label: 'Project Name' },
+            { key: 'projectManager', label: 'PM' }, { key: 'status', label: 'Status' },
+            { key: 'progressPercent', label: 'Progress', format: 'percent' }
+          ],
+          rows: result.projects
+        });
+      } else {
+        visuals.push({
+          type: 'comparison',
+          title: 'Project Comparison',
+          columns: [
+            { key: 'projectName', label: 'Project' }, { key: 'status', label: 'Status' },
+            { key: 'progressPercent', label: 'Progress', format: 'percent' },
+            { key: 'taskCount', label: 'Tasks' }, { key: 'completedTasks', label: 'Completed' },
+            { key: 'planningTasks', label: 'Planning' }, { key: 'onGoingTasks', label: 'On Going' },
+            { key: 'delayedTasks', label: 'Delayed' }, { key: 'projectManager', label: 'PM' }
+          ],
+          rows: result.projects
+        });
+      }
+      result.projects.slice(0, 6).forEach((project) => {
+        if (project.projectId) actions.push({ type: 'openProject', projectId: project.projectId, label: `Open ${project.projectName || project.projectId}` });
+      });
+    }
+
+    if (result.project) {
+      const project = result.project;
+      visuals.push({
+        type: 'projectCard',
+        title: project.projectName || project.projectId,
+        data: project
+      });
+      visuals.push({
+        type: 'timeline',
+        title: `Timeline - ${project.projectName || project.projectId}`,
+        rows: (project.tasks || []).map((task) => ({
+          taskId: task.taskId, taskName: task.taskName, status: task.status,
+          planStart: task.planStart, planEnd: task.planEnd, actualStart: task.actualStart, actualEnd: task.actualEnd
+        }))
+      });
+      if (project.projectId) actions.push({ type: 'openProject', projectId: project.projectId, label: `Open ${project.projectName || project.projectId}` });
+    }
+
+    if (result.tasks && Array.isArray(result.tasks)) {
+      visuals.push({
+        type: 'table',
+        title: 'Task Results',
+        columns: [
+          { key: 'taskId', label: 'Task ID' }, { key: 'taskName', label: 'Task' },
+          { key: 'projectName', label: 'Project' }, { key: 'pic', label: 'PIC' },
+          { key: 'status', label: 'Status' }, { key: 'planEnd', label: 'Plan End' }
+        ],
+        rows: result.tasks
+      });
+      result.tasks.slice(0, 6).forEach((task) => {
+        if (task.projectId) actions.push({ type: 'openProject', projectId: task.projectId, taskId: task.taskId, label: `Open ${task.projectName || task.projectId}` });
+      });
+    }
+
+    if (result.distribution && Array.isArray(result.distribution)) {
+      visuals.push({
+        type: 'pie',
+        title: `Project Distribution by ${String(result.dimension || 'Category')}`,
+        data: result.distribution
+      });
+    }
+
+    if (result.pm || result.pic) {
+      const rows = result.pm?.length ? result.pm : result.pic || [];
+      visuals.push({
+        type: 'bar',
+        title: result.pm?.length ? 'Workload by Project Manager' : 'Workload by PIC',
+        data: rows.map((row) => ({ label: row.name, value: row.assignedTasks }))
+      });
+    }
+
+    if (result.summary) {
+      const summary = result.summary;
+      visuals.push({
+        type: 'table',
+        title: 'Dashboard Summary',
+        columns: [{ key: 'label', label: 'Metric' }, { key: 'value', label: 'Value' }],
+        rows: [
+          { label: 'Total Projects', value: summary.totalProjects }, { label: 'Total Tasks', value: summary.totalTasks },
+          { label: 'Planning Projects', value: summary.planningProjects }, { label: 'On Going Projects', value: summary.onGoingProjects },
+          { label: 'Delayed Projects', value: summary.delayedProjects }, { label: 'Completed Projects', value: summary.completedProjects },
+          { label: 'Tasks Due Soon', value: summary.tasksDueSoon }, { label: 'Highlight Projects', value: summary.highlightProjects },
+          { label: 'Commercial Projects', value: summary.commercialProjects }, { label: 'Non-Commercial Projects', value: summary.nonCommercialProjects }
+        ]
+      });
+    }
+  }
+  if (visuals.length === 0) followUps.push('Show the project overview');
+  if (actions.length > 0) followUps.push('Show delayed tasks in this project');
+  followUps.push('Compare this project with another project');
+  return { visuals, actions: Array.from(new Map(actions.map((action) => [`${action.projectId}:${action.taskId || ''}`, action])).values()), followUps: Array.from(new Set(followUps)).slice(0, 3) };
 };
 
 // ============================================================================
@@ -247,7 +696,7 @@ Rules:
 1. Use only the data provided by the dashboard tool. If information is missing, say it is not available. Never invent tasks, dates, project details, or PICs.
 2. For project-data questions, call 'getDashboardProjects' before answering. Match project names case-insensitively and tolerate minor typos. If multiple projects could match, ask which one.
 3. "Planning" means NOT STARTED: work has not begun. Never describe a Planning task or project as in progress, On Going, or being worked on. Keep the status word "Planning"; optionally clarify it in the user's language.
-4. OUTPUT FORMAT: PLAIN TEXT ONLY. Never use asterisks (* or **), underscores for emphasis, backticks, # headings, tables, or any other Markdown/HTML syntax. For lists, use "- " at the start of a line or "1." numbering.
+4. OUTPUT FORMAT: Plain text without Markdown syntax, HTML, or code. The server will add validated tables and charts; do not invent visual values.
 5. Layout: first line is a short plain title, then a blank line, then one "Label: value" per line. A blank line may separate groups.
 6. For a GENERAL project progress question (for example, "how is project X going?"), answer in this order: project status -> current phase -> active task -> progress (x/y) -> next task -> timeline condition. Translate labels into the user's language. Use this Indonesian layout as a guide:
 Progress project <name>
@@ -290,6 +739,7 @@ If there is no active task, say there is no active task and mention the next tas
     ];
 
     let retrievedProjects = [];
+    const toolResults = [];
     let dataSourceError = null;
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -312,7 +762,15 @@ If there is no active task, say there is no active task and mention the next tas
           const name = String(project.projectName || '').trim().toLowerCase();
           return (id && normalizedMessage.includes(id)) || (name && normalizedMessage.includes(name));
         }).slice(0, 4);
-        return res.json({ success: true, reply: toPlainText(aiMessage.content), projectRefs });
+        const structured = buildStructuredResponse(toolResults);
+        return res.json({
+          success: true,
+          reply: toPlainText(aiMessage.content),
+          projectRefs,
+          visuals: structured.visuals,
+          actions: structured.actions,
+          followUps: structured.followUps
+        });
       }
 
       // AI minta tool -> simpan permintaannya ke riwayat percakapan
@@ -328,7 +786,7 @@ If there is no active task, say there is no active task and mention the next tas
         let args = {};
         try {
           args = JSON.parse(toolCall.function.arguments || '{}');
-        } catch (e) {
+        } catch {
           args = {};
         }
 
@@ -337,11 +795,19 @@ If there is no active task, say there is no active task and mention the next tas
           ? await handler(args, source)
           : { success: false, errorCode: 'UNKNOWN_TOOL', error: `Tool '${name}' tidak dikenal.` };
 
+        toolResults.push(result);
+
         if (result?.errorCode === 'DATA_SOURCE_UNAVAILABLE' || result?.success === false) {
           dataSourceError = result;
         }
         if (Array.isArray(result?.projects)) {
           retrievedProjects = result.projects;
+        }
+        if (result?.project?.projectId) {
+          retrievedProjects = [{
+            projectId: result.project.projectId,
+            projectName: result.project.projectName
+          }];
         }
 
         console.log(`🔧 Tool dipanggil: ${name}`, args);
