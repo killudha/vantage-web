@@ -107,6 +107,13 @@ const MainContent = () => {
   };
 
   const handleSelectProject = (project) => {
+    const projectId = String(project?.projectId ?? project?.rawData?.['Project ID'] ?? '').trim();
+    const projectName = String(project?.projectName ?? project?.title ?? project?.rawData?.['Project Name'] ?? '').trim();
+    if (!projectId && !projectName) {
+      window.alert('Project tidak dapat ditentukan. Silakan pilih proyek dari daftar.');
+      setActiveTab('projects');
+      return;
+    }
     if (activeTab !== 'detail') setDetailOrigin(activeTab);
     setSelectedProject(project);
     setActiveTab('detail');

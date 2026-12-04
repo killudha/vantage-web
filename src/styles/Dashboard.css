@@ -515,11 +515,27 @@ html, body, #root {
 }
 
 .notification-card {
+  width: 100%;
+  color: inherit;
+  font: inherit;
   background-color: var(--bg-subtle);
   border-radius: 12px;
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   text-align: left;
+}
+
+.notification-card.clickable {
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.notification-card.clickable:hover,
+.notification-card.clickable:focus-visible {
+  background-color: var(--bg-surface);
+  border-color: var(--accent-primary, #7c3aed);
+  transform: translateY(-1px);
+  outline: none;
 }
 
 .notification-title {

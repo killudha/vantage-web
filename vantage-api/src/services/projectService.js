@@ -128,9 +128,8 @@ const parseDate = (value) => {
                 return null;
             }
         } else {
-            date = new Date(dateString);
+            return null;
         }
-        if (Number.isNaN(date.getTime())) return null;
     }
 
     return date;
@@ -140,14 +139,18 @@ const getDaysDifference = (targetDateString) => {
     const targetValue = targetDateString == null ? '' : String(targetDateString).trim();
     if (!targetValue) return null;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
     const targetDate = parseDate(targetValue);
     if (!targetDate) return null;
-
-    const diffTime = targetDate - today;
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    const todayParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(new Date());
+    const todayMap = Object.fromEntries(todayParts.map(part => [part.type, part.value]));
+    const todayUtc = Date.UTC(Number(todayMap.year), Number(todayMap.month) - 1, Number(todayMap.day));
+    const targetUtc = Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+    return Math.round((targetUtc - todayUtc) / 86400000);
 };
 
 const normalizeTaskStatus = (row) => {
@@ -208,6 +211,7 @@ const processTask = (row) => {
         } else if (
             computedStatus === 'Planning' &&
             daysRemaining !== null &&
+            daysRemaining >= 0 &&
             daysRemaining <= 10
         ) {
             condition = 'Due Soon';

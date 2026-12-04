@@ -61,6 +61,7 @@ const ProjectDetail = ({
   }, [darkMode]);
 
   const [loading, setLoading] = useState(true);
+  const [detailError, setDetailError] = useState('');
   const [projectManager, setProjectManager] = useState('');
   const [collapsedColumns, setCollapsedColumns] = useState({});
 
@@ -81,16 +82,19 @@ const ProjectDetail = ({
   useEffect(() => {
     const fetchProjectDetails = async () => {
       if (!project) {
+        setDetailError('Project tidak valid atau tidak dapat ditentukan.');
         setLoading(false);
         return;
       }
 
       setLoading(true);
+      setDetailError('');
       setProjectManager('');
 
       const token = localStorage.getItem('vantage_token');
       if (!token) {
         if (onLogout) onLogout();
+        setDetailError('Sesi login tidak tersedia.');
         setLoading(false);
         return;
       }
@@ -117,6 +121,9 @@ const ProjectDetail = ({
             const currentProjName = String(projectName).trim().toLowerCase();
             return itemProjName === currentProjName;
           });
+          if (projectTasks.length === 0) {
+            setDetailError('Data detail project tidak ditemukan. Coba kembali ke daftar proyek atau muat ulang data.');
+          }
 
           const projectManagerFromRows =
             projectTasks
@@ -126,7 +133,10 @@ const ProjectDetail = ({
 
           const mappedTasks = projectTasks.map((row) => {
             let phaseVal = row['Phase'] || row['phase'] || 'Back End';
-            let taskVal = row['Task / Step'] || row['Task'] || row['task'] || 'UAT';
+            let taskVal = row['Task / Step'] || row['Task'] || row['task'] || '';
+            if (!String(taskVal).trim()) {
+              taskVal = String(row['Task ID'] ?? '').trim() || 'Unnamed task';
+            }
             let remarkVal = row['Remark'] || row['remark'] || row['Findings'] || 'Tidak ada catatan.';
             let complexityVal = row['Complexity'] || row['complexity'] || 'High';
             let segmentVal = row['Segment'] || row['segment'] || row['Segmen'] || '-';
@@ -178,6 +188,7 @@ const ProjectDetail = ({
         }
       } catch (err) {
         console.error('Gagal memuat detail project:', err);
+        setDetailError('Detail project gagal dimuat. Silakan kembali dan coba lagi.');
       } finally {
         setLoading(false);
       }
@@ -319,6 +330,11 @@ const ProjectDetail = ({
         <section className="kanban-board-grid">
           {loading ? (
             <div className="kanban-loading-card">Memuat data detail project...</div>
+          ) : detailError ? (
+            <div className="kanban-loading-card" role="alert">
+              <p>{detailError}</p>
+              <button type="button" className="vantage-open-btn" onClick={handleBack}>Kembali</button>
+            </div>
           ) : (
             columnsConfig.map((col) => {
               const isCollapsed = Boolean(collapsedColumns[col.key]);

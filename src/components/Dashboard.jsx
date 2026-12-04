@@ -197,6 +197,11 @@ const Dashboard = ({
     () => new Map(allProjects.map((project) => [normalizeProjectName(project.projectName), project])),
     [allProjects]
   );
+  const projectById = useMemo(
+    () => new Map(allProjects.map((project) => [String(project.projectId || '').trim(), project]).filter(([id]) => id)),
+    [allProjects]
+  );
+  const chatGeneration = useRef(0);
   const projectGroups = useMemo(() => groupProjectRows(allProjects), [allProjects]);
 
   // Daftar pertanyaan yang pernah diajukan user untuk panel Riwayat
@@ -227,6 +232,23 @@ const Dashboard = ({
     navigationTimers.current.add(timerId);
   };
 
+  const handleNotificationClick = (notification) => {
+    if (!notification?.projectId && !notification?.projectName) return;
+    const project = notification.projectId
+      ? projectById.get(String(notification.projectId).trim())
+      : projectByName.get(normalizeProjectName(notification.projectName));
+    setShowNotifications(false);
+    if (!project) {
+      onNavigate?.('projects');
+      return;
+    }
+    onSelectProject?.({
+      ...project,
+      taskId: notification.taskId || '',
+      taskName: notification.taskName || ''
+    });
+  };
+
   useEffect(() => {
     isMounted.current = true;
     return () => {
@@ -250,6 +272,9 @@ const Dashboard = ({
 
   const handleClearChat = () => {
     if (window.confirm('Yakin mau menghapus seluruh riwayat pertanyaan & chat?')) {
+      chatGeneration.current += 1;
+      if (sendTimer.current) clearTimeout(sendTimer.current);
+      sendTimer.current = null;
       const fresh = [
         {
           id: Date.now(),
@@ -259,11 +284,19 @@ const Dashboard = ({
         }
       ];
       setChatMessages(fresh);
+      setChatInput('');
+      setIsTyping(false);
+      setSendAnimating(false);
+      setNewMessageIds(new Set());
+      messageRowRefs.current.clear();
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(fresh));
     }
   };
 
   const handleNewChat = () => {
+    chatGeneration.current += 1;
+    if (sendTimer.current) clearTimeout(sendTimer.current);
+    sendTimer.current = null;
     const fresh = [
       {
         id: Date.now(),
@@ -274,11 +307,17 @@ const Dashboard = ({
     ];
     setChatMessages(fresh);
     setChatInput('');
+    setIsTyping(false);
+    setSendAnimating(false);
+    setNewMessageIds(new Set());
+    messageRowRefs.current.clear();
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(fresh));
   };
 
   const handleSendChatMessage = async (text = chatInput) => {
     const trimmed = String(text || '').trim().slice(0, MAX_CHAT_CHARS);
     if (!trimmed || isTyping) return;
+    const generation = chatGeneration.current;
 
     const currentTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.');
     const userMessageId = Date.now();
@@ -340,22 +379,29 @@ const Dashboard = ({
 
       const botReplyText = response.data?.reply || 'Tidak ada respon dari AI.';
       const botMessageId = userMessageId + 1;
+      if (!isMounted.current || chatGeneration.current !== generation) return;
 
       const botMsg = {
         id: botMessageId,
         sender: 'bot',
         text: botReplyText,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.'),
-        ...(mentionedProjects.length > 0 && {
-          projectNames: mentionedProjects.map((project) => String(project.projectName).trim())
+        ...(response.data?.success === true && Array.isArray(response.data.projectRefs) && response.data.projectRefs.length > 0 && {
+          projectRefs: response.data.projectRefs
         })
       };
 
       setNewMessageIds((previous) => new Set(previous).add(botMessageId));
       setChatMessages((prev) => [...prev, botMsg]);
-      if (shouldAutoOpen) scheduleNavigation(mentionedProjects[0]);
+      if (shouldAutoOpen && response.data?.success === true) {
+        const matchingRef = response.data.projectRefs?.find((ref) =>
+          String(ref.projectId || '') === String(mentionedProjects[0].projectId || '')
+        );
+        if (matchingRef) scheduleNavigation(mentionedProjects[0]);
+      }
     } catch (error) {
       console.error('Error memanggil API Chat:', error);
+      if (!isMounted.current || chatGeneration.current !== generation) return;
 
       const errorMsg = {
         id: userMessageId + 1,
@@ -367,8 +413,10 @@ const Dashboard = ({
       setNewMessageIds((previous) => new Set(previous).add(errorMsg.id));
       setChatMessages((prev) => [...prev, errorMsg]);
     } finally {
-      setIsTyping(false);
-      if (chatInputRef.current) chatInputRef.current.focus();
+      if (isMounted.current && chatGeneration.current === generation) {
+        setIsTyping(false);
+        if (chatInputRef.current) chatInputRef.current.focus();
+      }
     }
   };
 
@@ -767,8 +815,9 @@ const Dashboard = ({
                 {chatMessages.map((msg) => {
                   const isNew = newMessageIds.has(msg.id);
                   const isBot = msg.sender === 'bot';
-                  const projects = (msg.projectNames || [])
-                    .map((name) => projectByName.get(normalizeProjectName(name)))
+                  const projects = (msg.projectRefs || [])
+                    .map((ref) => projectById.get(String(ref.projectId || '').trim()) ||
+                      projectByName.get(normalizeProjectName(ref.projectName)))
                     .filter(Boolean);
 
                   return (
@@ -1001,10 +1050,16 @@ const Dashboard = ({
                     <div className="notification-dropdown">
                       <div className="notification-list">
                         {notifications.map((item, idx) => (
-                          <div className="notification-card" key={idx}>
+                          <button
+                            type="button"
+                            className={`notification-card${item.projectId || item.projectName ? ' clickable' : ''}`}
+                            key={`${item.projectId || item.projectName || 'alert'}-${idx}`}
+                            onClick={() => handleNotificationClick(item)}
+                            disabled={!item.projectId && !item.projectName}
+                          >
                             <h4 className="notification-title">{item.title}</h4>
                             <p className="notification-desc">{item.desc}</p>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>

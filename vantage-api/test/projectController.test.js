@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const { getProjects } = require('../src/controllers/projectController');
+const { getProjects, getCachedProjects } = require('../src/controllers/projectController');
+
+test('project controller exports shared cached Master Timeline access', () => {
+    assert.equal(typeof getCachedProjects, 'function');
+});
 
 const dateAfterDays = (days) => {
     const date = new Date();

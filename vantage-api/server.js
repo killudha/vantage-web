@@ -100,13 +100,18 @@ const formatTaskDates = (task) => {
   return `${start}-${end}`;
 };
 
-const formatTaskName = (task) => formatContextValue(task['Task / Step'] || task.Task);
+const formatTaskName = (task) => {
+  const taskName = cleanContextValue(task['Task / Step']);
+  if (taskName) return taskName;
+  const taskId = cleanContextValue(task['Task ID'] || task.taskId);
+  return taskId ? taskId : 'Unnamed task';
+};
 
 const formatActiveTask = (task) => {
   const daysRemaining = task.daysRemaining == null
     ? 'not available'
     : `${task.daysRemaining} days`;
-  return `${formatTaskName(task)} (PIC: ${formatContextValue(task.PIC)}, ${formatTaskDates(task)}, ${formatContextValue(task.condition)}, ${daysRemaining})`;
+  return `${formatTaskName(task)} (Task ID: ${formatContextValue(task['Task ID'] || task.taskId)}, PIC: ${formatContextValue(task.PIC)}, Status: ${formatContextValue(task.computedStatus)}, Phase: ${formatContextValue(task.Phase)}, ${formatTaskDates(task)}, ${formatContextValue(task.condition)}, ${daysRemaining})`;
 };
 
 const formatProjectContext = (project) => {
@@ -128,22 +133,32 @@ const formatProjectContext = (project) => {
     .trim()
     .slice(0, 150);
   const lines = [
-    `PROJECT: ${formatContextValue(project.projectName)} | PM: ${formatContextValue(project.projectManager)} | Type: ${formatContextValue(project.type)} | Priority: ${formatContextValue(project.priority)} | Highlight: ${formatContextValue(project.highlight)}`,
+    `PROJECT ID: ${formatContextValue(project.projectId)} | PROJECT: ${formatContextValue(project.projectName)} | PM: ${formatContextValue(project.projectManager)} | Type: ${formatContextValue(project.type)} | Priority: ${formatContextValue(project.priority)} | Highlight: ${formatContextValue(project.highlight)}`,
     `Status: ${project.projectStatus} | Phase: ${formatContextValue(project.currentPhase)} | Progress: ${project.progress.completed}/${project.progress.total} tasks completed`,
     `Active task: ${activeTaskText}`,
     `Next task: ${nextTaskText}`,
     `Timeline condition: ${project.condition || 'n/a (no active task)'}`,
-    `Tasks: ${taskList}`
+    `Tasks: ${taskList}`,
+    `Task details: ${project.tasks.map((task) => `Task ID ${formatContextValue(task['Task ID'] || task.taskId)}, ${formatTaskName(task)}, Status ${formatContextValue(task.computedStatus)}, Phase ${formatContextValue(task.Phase)}, PIC ${formatContextValue(task.PIC)}, Plan Start ${formatDate(task['Plan Start'])}, Plan End ${formatDate(task['Plan End'])}, Actual Start ${formatDate(task['Actual Start'])}, Actual End ${formatDate(task['Actual End'])}, Remarks ${formatContextValue(task.Remarks || task.Remark)}`).join('; ')}`
   ];
 
   if (remarks) lines.push(`Remarks: ${remarks}`);
   return lines.join('\n');
 };
 
-async function getNormalizedProjects(statusFilter = 'All') {
+async function getNormalizedProjects(statusFilter = 'All', sourceFilter = 'All Sources') {
   try {
     const rawTasks = await getCachedProjects();
-    const projects = summarizeProjects(rawTasks.map(processTask));
+    let processedTasks = rawTasks.map(processTask);
+    const normalizedSource = String(sourceFilter || 'All Sources').trim().toLowerCase();
+    if (normalizedSource === 'commercial') {
+      processedTasks = processedTasks.filter((task) => String(task['Commercial / Non Commercial?'] || '').toLowerCase().includes('commercial') && !String(task['Commercial / Non Commercial?'] || '').toLowerCase().includes('non'));
+    } else if (normalizedSource === 'non-commercial') {
+      processedTasks = processedTasks.filter((task) => String(task['Commercial / Non Commercial?'] || '').toLowerCase().includes('non'));
+    } else if (normalizedSource === 'delayed only') {
+      processedTasks = processedTasks.filter((task) => task.condition === 'Delayed');
+    }
+    const projects = summarizeProjects(processedTasks);
     const today = new Date().toLocaleDateString('id-ID');
     const countBy = (status) => projects.filter((project) => project.projectStatus === status).length;
     const projectNamesByStatus = (status) => {
@@ -190,18 +205,26 @@ async function getNormalizedProjects(statusFilter = 'All') {
         `On Going: ${countBy('On Going')} | Projects: ${projectNamesByStatus('On Going')}`,
         `Completed: ${countBy('Completed')} | Projects: ${projectNamesByStatus('Completed')}`
       ].join('\n'),
-      context: filtered.map(formatProjectContext).join('\n\n') || 'No project data is available.'
+      context: filtered.map(formatProjectContext).join('\n\n') || 'No project data is available.',
+      projects: filtered.map((project) => ({
+        projectId: project.projectId,
+        projectName: project.projectName
+      }))
     };
   } catch (err) {
     console.error('Error loading AI project context:', err.message);
-    return { error: 'Gagal membaca data dari database dashboard.' };
+    return {
+      success: false,
+      errorCode: 'DATA_SOURCE_UNAVAILABLE',
+      error: 'Data proyek tidak dapat dimuat dari Google Sheets saat ini.'
+    };
   }
 }
 
 // Registry: nama tool -> fungsi yang dijalankan.
 // Mau tambah tool baru? Cukup tambah di `tools` di atas + satu entri di sini.
 const toolHandlers = {
-  getDashboardProjects: (args) => getNormalizedProjects(args.statusFilter || 'All')
+  getDashboardProjects: (args, sourceFilter) => getNormalizedProjects(args.statusFilter || 'All', sourceFilter)
 };
 
 // ============================================================================
@@ -211,7 +234,7 @@ const toolHandlers = {
 // ============================================================================
 app.post('/api/chat', verifyToken, async (req, res) => {
   try {
-    const { message, history = [] } = req.body;
+    const { message, history = [], source = 'All Sources' } = req.body;
 
     if (!message || !message.trim()) {
       return res.status(400).json({ success: false, reply: 'Pesan tidak boleh kosong.' });
@@ -266,6 +289,9 @@ If there is no active task, say there is no active task and mention the next tas
       { role: 'user', content: message }
     ];
 
+    let retrievedProjects = [];
+    let dataSourceError = null;
+
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const response = await groq.chat.completions.create({
         model: TARGET_MODEL,
@@ -280,7 +306,13 @@ If there is no active task, say there is no active task and mention the next tas
 
       // TRIGGER: AI tidak minta tool -> ini jawaban final
       if (!toolCalls || toolCalls.length === 0) {
-        return res.json({ success: true, reply: toPlainText(aiMessage.content) });
+        const normalizedMessage = String(message).trim().toLowerCase();
+        const projectRefs = retrievedProjects.filter((project) => {
+          const id = String(project.projectId || '').trim().toLowerCase();
+          const name = String(project.projectName || '').trim().toLowerCase();
+          return (id && normalizedMessage.includes(id)) || (name && normalizedMessage.includes(name));
+        }).slice(0, 4);
+        return res.json({ success: true, reply: toPlainText(aiMessage.content), projectRefs });
       }
 
       // AI minta tool -> simpan permintaannya ke riwayat percakapan
@@ -302,8 +334,15 @@ If there is no active task, say there is no active task and mention the next tas
 
         const handler = toolHandlers[name];
         const result = handler
-          ? await handler(args)
-          : { error: `Tool '${name}' tidak dikenal.` };
+          ? await handler(args, source)
+          : { success: false, errorCode: 'UNKNOWN_TOOL', error: `Tool '${name}' tidak dikenal.` };
+
+        if (result?.errorCode === 'DATA_SOURCE_UNAVAILABLE' || result?.success === false) {
+          dataSourceError = result;
+        }
+        if (Array.isArray(result?.projects)) {
+          retrievedProjects = result.projects;
+        }
 
         console.log(`🔧 Tool dipanggil: ${name}`, args);
 
@@ -312,6 +351,14 @@ If there is no active task, say there is no active task and mention the next tas
           role: 'tool',
           tool_call_id: toolCall.id,
           content: JSON.stringify(result)
+        });
+      }
+      if (dataSourceError) {
+        return res.status(503).json({
+          success: false,
+          errorCode: dataSourceError.errorCode || 'DATA_SOURCE_UNAVAILABLE',
+          reply: 'Maaf, data proyek belum dapat dimuat dari Google Sheets saat ini. Silakan coba lagi beberapa saat.',
+          projectRefs: []
         });
       }
       // Lanjut loop: AI akan membaca hasil tool dan menjawab (atau minta tool lagi)
@@ -325,7 +372,8 @@ If there is no active task, say there is no active task and mention the next tas
     console.error('❌ Error AI Endpoint:', error?.message || error);
     return res.status(500).json({
       success: false,
-      reply: `Terjadi kendala pada server AI: ${error?.message || 'Gagal memproses data.'}`
+      errorCode: 'AI_PROVIDER_UNAVAILABLE',
+      reply: 'Maaf, layanan AI Vantage sedang tidak tersedia. Silakan coba lagi beberapa saat.'
     });
   }
 });

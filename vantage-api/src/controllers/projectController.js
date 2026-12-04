@@ -2,7 +2,8 @@ const { fetchSheetData } = require('../services/sheetService');
 const {
     addAggregatedProjectStatuses,
     getProjectStatusCounts,
-    parseDate
+    parseDate,
+    getDaysDifference
 } = require('../services/projectService');
 
 // In-Memory Cache Setup
@@ -21,38 +22,10 @@ const parseDateValue = (dateString) => {
     return parsedDate;
 };
 
-const getDaysDifference = (targetDateString) => {
-    const targetDate = parseDateValue(targetDateString);
-    if (!targetDate) return null;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const diffTime = targetDate - today;
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-};
 
 const getProjects = async (req, res) => {
     try {
-        let rawProjects;
-
-        // 1. Cek Cache: Memangkas waktu loading drastis
-        if (cachedProjects && (Date.now() - lastFetchTime < CACHE_DURATION)) {
-            rawProjects = cachedProjects;
-        } else {
-            // 2. Fetch Data Baru jika cache kadaluarsa / kosong
-            const fetchedData = await fetchSheetData();
-
-            // 3. Filter Baris Kosong (Memperbaiki Bug Pagination)
-            rawProjects = fetchedData.filter(row => {
-                const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
-                return projName && projName.toString().trim() !== '';
-            });
-
-            // 4. Simpan ke Memori Cache
-            cachedProjects = rawProjects;
-            lastFetchTime = Date.now();
-        }
+        const rawProjects = await getCachedProjects({ forceRefresh: req.query.refresh === 'true' });
 
         const { startDate, endDate, highlight } = req.query;
 
@@ -143,4 +116,25 @@ const getProjects = async (req, res) => {
     }
 };
 
-module.exports = { getProjects };
+const getCachedProjects = async ({ forceRefresh = false } = {}) => {
+    if (forceRefresh) {
+        cachedProjects = null;
+        lastFetchTime = 0;
+    }
+    if (!cachedProjects || Date.now() - lastFetchTime >= CACHE_DURATION) {
+        const fetchedData = await fetchSheetData({ forceRefresh });
+        cachedProjects = fetchedData.filter(row => {
+            const projName = row['Project Name'] || row['Title'] || row['Nama Project'];
+            return projName && String(projName).trim() !== '';
+        });
+        lastFetchTime = Date.now();
+    }
+    return cachedProjects;
+};
+
+const clearProjectCache = () => {
+    cachedProjects = null;
+    lastFetchTime = 0;
+};
+
+module.exports = { getProjects, getCachedProjects, clearProjectCache };
