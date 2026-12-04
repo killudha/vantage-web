@@ -164,14 +164,14 @@ const Dashboard = ({
 
   // State Chatbot Assistant + Riwayat Pertanyaan
   const [chatMessages, setChatMessages] = useState(() => {
-    const savedChat = localStorage.getItem(CHAT_STORAGE_KEY);
-    if (savedChat) {
-      try {
+    try {
+      const savedChat = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (savedChat) {
         const parsed = JSON.parse(savedChat);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch (err) {
-        console.error('Gagal membaca riwayat chat:', err);
       }
+    } catch (err) {
+      console.error('Gagal membaca riwayat chat:', err);
     }
     return DEFAULT_CHAT;
   });
@@ -183,9 +183,12 @@ const Dashboard = ({
   const [allProjects, setAllProjects] = useState([]);
   const [newMessageIds, setNewMessageIds] = useState(() => new Set());
 
-  const chatEndRef = useRef(null);
+  const chatScrollRef = useRef(null);
+  const isFollowingChatRef = useRef(true);
+  const revealProgressTick = useRef(0);
   const messageRowRefs = useRef(new Map());
   const chatInputRef = useRef(null);
+  const chatRequestRef = useRef(null);
   const sendTimer = useRef(null);
   const navigationTimers = useRef(new Set());
   const refreshInProgress = useRef(false);
@@ -193,6 +196,10 @@ const Dashboard = ({
   const refreshCooldownTimer = useRef(null);
   const refreshErrorTimer = useRef(null);
   const isMounted = useRef(true);
+  const messageSequence = useRef(chatMessages.reduce(
+    (maxId, message) => Math.max(maxId, Number(message.id) || 0),
+    0
+  ));
 
   const projectByName = useMemo(
     () => new Map(allProjects.map((project) => [normalizeProjectName(project.projectName), project])),
@@ -204,6 +211,19 @@ const Dashboard = ({
   );
   const chatGeneration = useRef(0);
   const projectGroups = useMemo(() => groupProjectRows(allProjects), [allProjects]);
+
+  const nextChatMessageId = () => {
+    messageSequence.current += 1;
+    return messageSequence.current;
+  };
+
+  const persistChatMessages = useCallback((messages) => {
+    try {
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-80)));
+    } catch (error) {
+      console.error('Gagal menyimpan riwayat chat:', error);
+    }
+  }, []);
 
   // Daftar pertanyaan yang pernah diajukan user untuk panel Riwayat
   const questionHistory = useMemo(() => {
@@ -220,9 +240,22 @@ const Dashboard = ({
 
   const handleJumpToMessage = (msgId) => {
     const el = messageRowRefs.current.get(msgId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    const container = chatScrollRef.current;
+    if (!el || !container) return;
+
+    isFollowingChatRef.current = false;
+    const targetTop = container.scrollTop +
+      el.getBoundingClientRect().top -
+      container.getBoundingClientRect().top -
+      (container.clientHeight - el.clientHeight) / 2;
+    container.scrollTo({ top: targetTop, behavior: 'smooth' });
+  };
+
+  const handleChatScroll = () => {
+    const container = chatScrollRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.clientHeight - container.scrollTop;
+    isFollowingChatRef.current = distanceFromBottom <= 80;
   };
 
   const scheduleNavigation = (project) => {
@@ -252,33 +285,45 @@ const Dashboard = ({
 
   useEffect(() => {
     isMounted.current = true;
+    const scheduledNavigationTimers = navigationTimers.current;
     return () => {
       isMounted.current = false;
+      chatRequestRef.current?.abort();
+      chatRequestRef.current = null;
       if (sendTimer.current) clearTimeout(sendTimer.current);
-      navigationTimers.current.forEach((timerId) => clearTimeout(timerId));
+      scheduledNavigationTimers.forEach((timerId) => clearTimeout(timerId));
+      scheduledNavigationTimers.clear();
       if (refreshCooldownTimer.current) clearInterval(refreshCooldownTimer.current);
       if (refreshErrorTimer.current) clearTimeout(refreshErrorTimer.current);
     };
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages.slice(-80)));
-  }, [chatMessages]);
+    persistChatMessages(chatMessages);
+  }, [chatMessages, persistChatMessages]);
 
   useEffect(() => {
-    if (activeTab === 'assistant' && chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
+    const container = chatScrollRef.current;
+    if (activeTab !== 'assistant' || !container || !isFollowingChatRef.current) return;
+    container.scrollTop = container.scrollHeight;
   }, [chatMessages, isTyping, activeTab]);
+
+  const invalidateChatWork = () => {
+    chatGeneration.current += 1;
+    chatRequestRef.current?.abort();
+    chatRequestRef.current = null;
+    if (sendTimer.current) clearTimeout(sendTimer.current);
+    sendTimer.current = null;
+    navigationTimers.current.forEach((timerId) => clearTimeout(timerId));
+    navigationTimers.current.clear();
+  };
 
   const handleClearChat = () => {
     if (window.confirm('Yakin mau menghapus seluruh riwayat pertanyaan & chat?')) {
-      chatGeneration.current += 1;
-      if (sendTimer.current) clearTimeout(sendTimer.current);
-      sendTimer.current = null;
+      invalidateChatWork();
       const fresh = [
         {
-          id: Date.now(),
+          id: nextChatMessageId(),
           sender: 'bot',
           text: 'Halo! Saya Vantage AI Assistant. Pilih prompt di bawah atau tanyakan apa saja mengenai status, jadwal, dan detail proyek.',
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
@@ -290,17 +335,18 @@ const Dashboard = ({
       setSendAnimating(false);
       setNewMessageIds(new Set());
       messageRowRefs.current.clear();
-      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(fresh));
+      isFollowingChatRef.current = true;
+      revealProgressTick.current = 0;
+      if (chatScrollRef.current) chatScrollRef.current.scrollTop = 0;
+      persistChatMessages(fresh);
     }
   };
 
   const handleNewChat = () => {
-    chatGeneration.current += 1;
-    if (sendTimer.current) clearTimeout(sendTimer.current);
-    sendTimer.current = null;
+    invalidateChatWork();
     const fresh = [
       {
-        id: Date.now(),
+        id: nextChatMessageId(),
         sender: 'bot',
         text: 'Sesi percakapan baru dimulai. Mau cek status atau detail proyek apa?',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
@@ -312,16 +358,21 @@ const Dashboard = ({
     setSendAnimating(false);
     setNewMessageIds(new Set());
     messageRowRefs.current.clear();
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(fresh));
+    isFollowingChatRef.current = true;
+    revealProgressTick.current = 0;
+    if (chatScrollRef.current) chatScrollRef.current.scrollTop = 0;
+    persistChatMessages(fresh);
   };
 
   const handleSendChatMessage = async (text = chatInput) => {
     const trimmed = String(text || '').trim().slice(0, MAX_CHAT_CHARS);
     if (!trimmed || isTyping) return;
     const generation = chatGeneration.current;
+    const requestController = new AbortController();
+    chatRequestRef.current = requestController;
 
     const currentTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.');
-    const userMessageId = Date.now();
+    const userMessageId = nextChatMessageId();
     const activeSource = selectedSource;
 
     const userMsg = {
@@ -336,6 +387,7 @@ const Dashboard = ({
     setChatMessages((prev) => [...prev, userMsg]);
     setChatInput('');
     setIsTyping(true);
+    isFollowingChatRef.current = true;
 
     if (sendTimer.current) clearTimeout(sendTimer.current);
     setSendAnimating(true);
@@ -375,11 +427,11 @@ const Dashboard = ({
       const response = await axios.post(
         `${API_URL}/api/chat`,
         { message: payloadMessage, source: activeSource },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { Authorization: `Bearer ${token}` }, signal: requestController.signal }
       );
 
       const botReplyText = response.data?.reply || 'Tidak ada respon dari AI.';
-      const botMessageId = userMessageId + 1;
+      const botMessageId = nextChatMessageId();
       if (!isMounted.current || chatGeneration.current !== generation) return;
 
       const botMsg = {
@@ -408,7 +460,7 @@ const Dashboard = ({
       if (!isMounted.current || chatGeneration.current !== generation) return;
 
       const errorMsg = {
-        id: userMessageId + 1,
+        id: nextChatMessageId(),
         sender: 'bot',
         text: 'Maaf, gagal terhubung ke server AI. Pastikan server backend kamu (node server.js) sudah menyala.',
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).replace(':', '.')
@@ -418,6 +470,7 @@ const Dashboard = ({
       setChatMessages((prev) => [...prev, errorMsg]);
     } finally {
       if (isMounted.current && chatGeneration.current === generation) {
+        if (chatRequestRef.current === requestController) chatRequestRef.current = null;
         setIsTyping(false);
         if (chatInputRef.current) chatInputRef.current.focus();
       }
@@ -425,8 +478,16 @@ const Dashboard = ({
   };
 
   const scrollWhileRevealing = useCallback(() => {
-    chatEndRef.current?.scrollIntoView({ block: 'end' });
-  }, []);
+    const container = chatScrollRef.current;
+    revealProgressTick.current += 1;
+    if (
+      activeTab !== 'assistant' ||
+      !container ||
+      !isFollowingChatRef.current ||
+      revealProgressTick.current % 5 !== 0
+    ) return;
+    container.scrollTop = container.scrollHeight;
+  }, [activeTab]);
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -789,7 +850,7 @@ const Dashboard = ({
           {/* Workspace: Chat Card + Panel Riwayat Pertanyaan */}
           <div className={`chatbot-workspace ${isHistoryOpen ? 'with-history' : 'full-width'}`}>
             <section className="chatbot-card">
-              <div className="chatbot-message-body">
+              <div className="chatbot-message-body" ref={chatScrollRef} onScroll={handleChatScroll}>
                 {isFreshConversation && (
                   <div className="ai-welcome-hero">
                     <div className="ai-welcome-icon" aria-hidden="true">
@@ -903,7 +964,6 @@ const Dashboard = ({
                   </div>
                 )}
 
-                <div ref={chatEndRef} />
               </div>
 
               {/* Composer Box ala Referensi */}

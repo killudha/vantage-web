@@ -20,11 +20,17 @@ export const RevealText = ({ text, animate, onProgress }) => {
     const intervalId = setInterval(() => {
       count = Math.min(text.length, count + chunk);
       setShown(count);
-      if (onProgress) onProgress();
-      if (count >= text.length) clearInterval(id);
+      if (onProgress) {
+        try {
+          onProgress();
+        } catch (error) {
+          console.error('Chat reveal progress callback failed:', error);
+        }
+      }
+      if (count >= text.length) clearInterval(intervalId);
     }, 20);
 
-    return () => clearInterval(id);
+    return () => clearInterval(intervalId);
   }, [text, shouldAnimate, onProgress]);
 
   return <>{shouldAnimate ? text.slice(0, shown) : text}</>;
