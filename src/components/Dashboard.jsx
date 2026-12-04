@@ -2,6 +2,12 @@ import React, { useCallback, useState, useEffect, useRef, useMemo } from 'react'
 import axios from 'axios';
 import { API_URL } from '../config.js';
 import { buildProjectAlerts } from '../utils/projectAlerts.js';
+import {
+  getHighlightedProjectGroups,
+  getProjectKey,
+  groupProjectRows,
+  isHighlightedTask
+} from '../utils/projectData.js';
 import '../styles/Dashboard.css';
 import '../styles/ChatbotWidget.css';
 import '../styles/Chatbotanimations.css';
@@ -84,6 +90,8 @@ const Dashboard = ({
   onSelectProject,
   sidebarCollapsed,
   onToggleSidebar,
+  filters = {},
+  onFiltersChange,
   userName,
   userAvatar,
   onUpdateProfile
@@ -130,10 +138,12 @@ const Dashboard = ({
   const [loading, setLoading] = useState(true);
 
   // State filter priority & tanggal
-  const [commFilter, setCommFilter] = useState('all');
-  const [nonCommFilter, setNonCommFilter] = useState('all');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const commFilter = filters.commFilter ?? 'all';
+  const nonCommFilter = filters.nonCommFilter ?? 'all';
+  const startDate = filters.startDate ?? '';
+  const endDate = filters.endDate ?? '';
+  const selectedSource = filters.selectedSource ?? 'All Sources';
+  const updateFilter = (key, value) => onFiltersChange?.({ [key]: value });
   const [lastUpdated, setLastUpdated] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshCooldownSeconds, setRefreshCooldownSeconds] = useState(0);
@@ -166,7 +176,6 @@ const Dashboard = ({
   });
 
   const [chatInput, setChatInput] = useState('');
-  const [selectedSource, setSelectedSource] = useState('All Sources');
   const [isHistoryOpen, setIsHistoryOpen] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [sendAnimating, setSendAnimating] = useState(false);
@@ -188,6 +197,7 @@ const Dashboard = ({
     () => new Map(allProjects.map((project) => [normalizeProjectName(project.projectName), project])),
     [allProjects]
   );
+  const projectGroups = useMemo(() => groupProjectRows(allProjects), [allProjects]);
 
   // Daftar pertanyaan yang pernah diajukan user untuk panel Riwayat
   const questionHistory = useMemo(() => {
@@ -493,9 +503,17 @@ const Dashboard = ({
 
         setStatsCount(computedMetrics);
 
-        const highlightOnly = formattedData.filter(item => {
-          const highlightValue = item.rawData['Highlight Project'] || '';
-          return highlightValue.toString().toLowerCase() === 'yes';
+        const highlightOnly = getHighlightedProjectGroups(formattedData).map((group) => {
+          const highlightedTask = group.taskRows.find(isHighlightedTask) || group.taskRows[0];
+          return {
+            ...highlightedTask,
+            id: group.projectKey,
+            projectKey: group.projectKey,
+            projectId: group.projectId || highlightedTask.projectId,
+            projectName: group.projectName || highlightedTask.projectName,
+            title: group.projectName || highlightedTask.title,
+            taskRows: group.taskRows
+          };
         });
 
         setCommercialProjects(highlightOnly.filter(item => item.type === 'commercial'));
@@ -569,9 +587,8 @@ const Dashboard = ({
     if (!onNavigate) return;
     const projectScope = Array.from(new Set(allProjects
       .filter((project) => project.projectStatus === 'Delayed')
-      .map((project) => project.projectId
-        ? `id:${project.projectId}`
-        : `name:${String(project.projectName).trim().toLowerCase()}`)));
+      .map(getProjectKey)
+      .filter(Boolean)));
     onNavigate('projects', 'Delayed', projectScope);
   };
 
@@ -584,7 +601,7 @@ const Dashboard = ({
   });
 
   const allHighlightedProjects = [...commercialProjects, ...nonCommercialProjects];
-  const totalTrackedProjects = allProjects.length;
+  const totalTrackedProjects = projectGroups.length;
 
   const isFreshConversation = chatMessages.length === 1 && !isTyping;
   const promptChips = [
@@ -628,7 +645,7 @@ const Dashboard = ({
 
           <button
             className={`menu-item ${activeTab === 'projects' || activeTab === 'detail' ? 'active' : ''}`}
-            onClick={() => onNavigate && onNavigate('projects', 'All Statuses')}
+            onClick={() => onNavigate && onNavigate('projects')}
           >
             <FiFolder className="menu-icon" />
             <span className="menu-text">Projects List</span>
@@ -829,7 +846,7 @@ const Dashboard = ({
                       <select
                         aria-label="Select source"
                         value={selectedSource}
-                        onChange={(e) => setSelectedSource(e.target.value)}
+                        onChange={(e) => updateFilter('selectedSource', e.target.value)}
                         className="ai-source-select"
                       >
                         <option value="All Sources">All Sources</option>
@@ -923,14 +940,14 @@ const Dashboard = ({
                 <input
                   type="date"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => updateFilter('startDate', e.target.value)}
                   className="date-input"
                 />
                 <span className="date-separator">-</span>
                 <input
                   type="date"
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => updateFilter('endDate', e.target.value)}
                   className="date-input"
                 />
               </div>
@@ -1128,7 +1145,7 @@ const Dashboard = ({
                   <select
                     className="filter-select"
                     value={commFilter}
-                    onChange={(e) => setCommFilter(e.target.value)}
+                    onChange={(e) => updateFilter('commFilter', e.target.value)}
                   >
                     <option value="all">All</option>
                     {getUniquePriorities(commercialProjects).map((prio, idx) => (
@@ -1182,7 +1199,7 @@ const Dashboard = ({
                   <select
                     className="filter-select"
                     value={nonCommFilter}
-                    onChange={(e) => setNonCommFilter(e.target.value)}
+                    onChange={(e) => updateFilter('nonCommFilter', e.target.value)}
                   >
                     <option value="all">All</option>
                     {getUniquePriorities(nonCommercialProjects).map((prio, idx) => (

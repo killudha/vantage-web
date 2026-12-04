@@ -5,6 +5,24 @@ import Dashboard from './components/Dashboard';
 import Project from './components/Project';
 import ProjectDetail from './components/ProjectDetail';
 
+const DEFAULT_PROJECT_FILTERS = {
+  dateStart: '',
+  dateEnd: '',
+  searchQuery: '',
+  selectedPm: 'All PM',
+  selectedPhase: 'All Phases',
+  selectedStatus: 'All Statuses',
+  projectScope: null
+};
+
+const DEFAULT_DASHBOARD_FILTERS = {
+  commFilter: 'all',
+  nonCommFilter: 'all',
+  startDate: '',
+  endDate: '',
+  selectedSource: 'All Sources'
+};
+
 const PrivateRoute = ({ children }) => {
   const token = localStorage.getItem('vantage_token');
   return token ? children : <Navigate to="/login" replace />;
@@ -18,10 +36,30 @@ const PublicRoute = ({ children }) => {
 const MainContent = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedProject, setSelectedProject] = useState(null);
-  const [projectStatusFilter, setProjectStatusFilter] = useState('All Statuses');
-  const [projectStatusScope, setProjectStatusScope] = useState(null);
+  const [projectFilters, setProjectFilters] = useState(DEFAULT_PROJECT_FILTERS);
+  const [dashboardFilters, setDashboardFilters] = useState(DEFAULT_DASHBOARD_FILTERS);
   // Tab asal sebelum membuka detail proyek, dipakai oleh tombol Kembali
   const [detailOrigin, setDetailOrigin] = useState('projects');
+
+  const updateProjectFilters = (updates) => {
+    setProjectFilters((previous) => ({ ...previous, ...updates }));
+  };
+
+  const updateDashboardFilters = (updates) => {
+    setDashboardFilters((previous) => ({ ...previous, ...updates }));
+  };
+
+  const resetFilters = () => {
+    setProjectFilters({ ...DEFAULT_PROJECT_FILTERS });
+    setDashboardFilters({ ...DEFAULT_DASHBOARD_FILTERS });
+  };
+
+  const hasDashboardFilters =
+    dashboardFilters.commFilter !== 'all' ||
+    dashboardFilters.nonCommFilter !== 'all' ||
+    dashboardFilters.startDate !== '' ||
+    dashboardFilters.endDate !== '' ||
+    dashboardFilters.selectedSource !== 'All Sources';
 
   // State Profile dengan penyimpanan otomatis ke LocalStorage
   const [userName, setUserName] = useState(() => {
@@ -51,13 +89,19 @@ const MainContent = () => {
     });
   };
 
-  const handleNavigate = (tab, statusFilter = 'All Statuses', projectScope = null) => {
-    setProjectStatusFilter(statusFilter);
-    setProjectStatusScope(tab === 'projects' ? projectScope : null);
+  const handleNavigate = (tab, statusFilter, projectScope) => {
+    if (tab === 'projects' && statusFilter !== undefined) {
+      updateProjectFilters({
+        selectedStatus: statusFilter,
+        projectScope: projectScope ?? null
+      });
+    }
     setActiveTab(tab);
   };
 
   const handleLogout = () => {
+    resetFilters();
+    setSelectedProject(null);
     localStorage.removeItem('vantage_token');
     window.location.href = '/login';
   };
@@ -85,6 +129,8 @@ const MainContent = () => {
           userName={userName}
           userAvatar={userAvatar}
           onUpdateProfile={handleUpdateProfile}
+          filters={dashboardFilters}
+          onFiltersChange={updateDashboardFilters}
         />
       )}
 
@@ -96,8 +142,10 @@ const MainContent = () => {
           onSelectProject={handleSelectProject}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
-          initialStatusFilter={projectStatusFilter}
-          initialProjectScope={projectStatusScope}
+          filters={projectFilters}
+          onFiltersChange={updateProjectFilters}
+          onResetFilters={resetFilters}
+          hasOtherActiveFilters={hasDashboardFilters}
           userName={userName}
           userAvatar={userAvatar}
           onUpdateProfile={handleUpdateProfile}

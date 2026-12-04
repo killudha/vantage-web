@@ -124,7 +124,7 @@ const ProjectDetail = ({
               .find(Boolean) || '';
           setProjectManager(projectManagerFromRows);
 
-          const mappedTasks = projectTasks.map((row, index) => {
+          const mappedTasks = projectTasks.map((row) => {
             let phaseVal = row['Phase'] || row['phase'] || 'Back End';
             let taskVal = row['Task / Step'] || row['Task'] || row['task'] || 'UAT';
             let remarkVal = row['Remark'] || row['remark'] || row['Findings'] || 'Tidak ada catatan.';
@@ -146,9 +146,7 @@ const ProjectDetail = ({
             });
 
             return {
-              id: row['Task ID'] == null || String(row['Task ID']) === ''
-                ? `ROW_${index}`
-                : String(row['Task ID']),
+              taskId: row['Task ID'] == null ? '' : String(row['Task ID']),
               category: String(phaseVal || 'Back End'),
               title: String(taskVal || 'UAT'),
               desc: String(remarkVal || 'Tidak ada catatan.'),
@@ -361,9 +359,9 @@ const ProjectDetail = ({
                       {col.items.length === 0 ? (
                         <div className="kanban-empty-slot">Tidak ada task di {col.label}</div>
                       ) : (
-                        col.items.map((task) => (
+                        col.items.map((task, index) => (
                           <TaskCard
-                            key={task.id}
+                            key={task.taskId || index}
                             task={task}
                             dotClass={col.dotClass}
                             onOpenPopup={() => handleOpenPopup(task)}
@@ -400,6 +398,7 @@ const ProjectDetail = ({
                 <p><strong>Complexity / Priority:</strong> {popupTask.priority}</p>
                 <p><strong>Segment:</strong> {popupTask.segment}</p>
                 <p><strong>Schedule:</strong> {popupTask.planStart} — {popupTask.planEnd}</p>
+                <p><strong>Task ID:</strong> {popupTask.taskId || 'Not provided'}</p>
                 <p><strong>Task / Step:</strong> {popupTask.title}</p>
                 <p><strong>Remarks:</strong> {popupTask.desc}</p>
               </div>
@@ -429,6 +428,10 @@ const TaskCard = ({ task, dotClass, onOpenPopup }) => {
       </div>
 
       <h4 className="task-title">{task.title}</h4>
+      <div className="task-id-row">
+        <span>Task ID:</span>
+        <strong>{task.taskId || 'Not provided'}</strong>
+      </div>
 
       <p className="task-desc" title={remark}>
         <strong>Remarks:</strong> {truncateText(remark, 72)}

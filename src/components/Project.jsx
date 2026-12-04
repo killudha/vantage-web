@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import axios from 'axios';
 import { API_URL } from '../config.js';
+import { filterProjectGroups, groupProjectRows } from '../utils/projectData.js';
 import '../styles/Dashboard.css';
 import '../styles/Project.css';
 import { 
@@ -27,8 +28,10 @@ const Project = ({
   onSelectProject,
   sidebarCollapsed,
   onToggleSidebar,
-  initialStatusFilter = 'All Statuses',
-  initialProjectScope = null,
+  filters = {},
+  onFiltersChange,
+  onResetFilters,
+  hasOtherActiveFilters = false,
   userName,
   userAvatar,
   onUpdateProfile 
@@ -70,31 +73,24 @@ const Project = ({
   };
 
   const [projects, setProjects] = useState([]);
-  const [filteredProjects, setFilteredProjects] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const [dateStart, setDateStart] = useState('');
-  const [dateEnd, setDateEnd] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const dateStart = filters.dateStart ?? '';
+  const dateEnd = filters.dateEnd ?? '';
+  const searchQuery = filters.searchQuery ?? '';
+  const selectedPm = filters.selectedPm ?? 'All PM';
+  const selectedPhase = filters.selectedPhase ?? 'All Phases';
+  const selectedStatus = filters.selectedStatus ?? 'All Statuses';
+  const updateFilter = (key, value) => onFiltersChange?.({ [key]: value });
   
   const [pmList, setPmList] = useState([]);
   const [phaseList, setPhaseList] = useState([]);
   const statusList = ['Planning', 'On Going', 'Completed', 'Delayed', 'Due Soon'];
 
-  const [selectedPm, setSelectedPm] = useState('All PM');
-  const [selectedPhase, setSelectedPhase] = useState('All Phases');
-  const [selectedStatus, setSelectedStatus] = useState(initialStatusFilter || 'All Statuses');
-  const [projectScope, setProjectScope] = useState(initialProjectScope);
-
   // Toggle tampilan List vs Cards (sesuai referensi gambar)
   const [viewMode, setViewMode] = useState('list');
   const [isDatePopoverOpen, setIsDatePopoverOpen] = useState(false);
   const datePopoverRef = useRef(null);
-
-  useEffect(() => {
-    setSelectedStatus(initialStatusFilter || 'All Statuses');
-    setProjectScope(initialProjectScope);
-  }, [initialStatusFilter, initialProjectScope]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -143,8 +139,10 @@ const Project = ({
 
             const uniqueKey = occurrence > 1 ? `${baseKey}__dup${occurrence}_${index}` : `${baseKey}_${index}`;
 
-            const pmVal = row['Project Manager'] ?? row['PM'] ?? row['PIC'] ?? row['pic'] ?? '-';
+            const pmVal = row['Project Manager'] ?? row['PM'] ?? '-';
+            const picVal = row['PIC'] ?? row.pic ?? '-';
             const phaseVal = row['Phase'] ?? row['phase'] ?? '-';
+            const taskNameVal = row['Task / Step'] ?? row['Task'] ?? row.task ?? '';
             const rawStatusText = row['Status'] !== undefined && String(row['Status']).trim() !== ''
               ? String(row['Status']).trim()
               : '';
@@ -162,6 +160,7 @@ const Project = ({
               taskId: cleanId,
               projectName: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
               title: String(row['Project Name'] ?? row['Title'] ?? row['Nama Project'] ?? '-'),
+              taskName: String(taskNameVal),
               phase: String(phaseVal),
               status: String(statusVal),
               projectStatus,
@@ -173,39 +172,31 @@ const Project = ({
               actualStart: String(row['Actual Start'] ?? row['actualStart'] ?? '-'),
               actualEnd: String(row['Actual End'] ?? row['actualEnd'] ?? '-'),
               pm: String(pmVal),
+              pic: String(picVal),
               rawData: row 
             };
           });
 
-          const projectsById = new Map();
-          formattedData.forEach((task) => {
-            const projectKey = task.projectId
-              ? `id:${task.projectId}`
-              : `name:${task.projectName.trim().toLowerCase()}`;
-            if (!projectsById.has(projectKey)) {
-              projectsById.set(projectKey, {
-                ...task,
-                id: projectKey,
-                projectKey,
-                sheetId: task.projectId || task.taskId || '-',
-                status: task.projectStatus,
-                condition: task.condition,
-                taskRows: []
-              });
-            }
-
-            const project = projectsById.get(projectKey);
-            project.taskRows.push(task);
-            project.isDuplicateId = project.isDuplicateId || task.isDuplicateId;
-            if (task.condition.toLowerCase() === 'delayed') project.condition = 'Delayed';
-            else if (
-              task.condition.toLowerCase() === 'due soon' &&
-              project.condition.toLowerCase() !== 'delayed'
-            ) {
-              project.condition = 'Due Soon';
-            }
+          const groupedProjects = groupProjectRows(formattedData).map((group) => {
+            const firstTask = group.taskRows[0];
+            const isDelayed = group.taskRows.some((task) => task.condition.toLowerCase() === 'delayed');
+            const isDueSoon = group.taskRows.some((task) =>
+              task.baseStatus.toLowerCase() === 'planning' &&
+              task.condition.toLowerCase() === 'due soon'
+            );
+            return {
+              ...firstTask,
+              id: group.projectKey,
+              projectKey: group.projectKey,
+              projectId: group.projectId || firstTask.projectId,
+              projectName: group.projectName || firstTask.projectName,
+              sheetId: group.projectId || firstTask.taskId || '-',
+              status: firstTask.projectStatus,
+              condition: isDelayed ? 'Delayed' : isDueSoon ? 'Due Soon' : firstTask.condition,
+              isDuplicateId: group.taskRows.some((task) => task.isDuplicateId),
+              taskRows: group.taskRows
+            };
           });
-          const groupedProjects = Array.from(projectsById.values());
 
           if (duplicateIds.size > 0) {
             console.warn('Terdeteksi ID duplikat pada data sheet:', Array.from(duplicateIds));
@@ -218,7 +209,6 @@ const Project = ({
           setPhaseList(uniquePhases);
 
           setProjects(groupedProjects);
-          setFilteredProjects(groupedProjects);
         }
       } catch (err) {
         console.error('Gagal memuat data dari Backend:', err);
@@ -233,90 +223,14 @@ const Project = ({
     fetchProjectData();
   }, [onLogout]); 
 
+  const filteredProjects = useMemo(
+    () => filterProjectGroups(projects, filters),
+    [projects, filters]
+  );
+
   useEffect(() => {
-    let result = [...projects];
-    const projectHasTask = (project, predicate) =>
-      (project.taskRows || [project]).some(predicate);
-
-    if (searchQuery.trim() !== '') {
-      const q = String(searchQuery).trim().toLowerCase();
-      result = result.filter(item => 
-        String(item.sheetId).toLowerCase().includes(q) ||
-        String(item.projectName).toLowerCase().includes(q) ||
-        projectHasTask(item, task =>
-          String(task.taskId).toLowerCase().includes(q) ||
-          String(task.phase).toLowerCase().includes(q) ||
-          String(task.status).toLowerCase().includes(q) ||
-          String(task.pm).toLowerCase().includes(q)
-        )
-      );
-    }
-
-    if (selectedPm !== 'All PM') {
-      result = result.filter(item => projectHasTask(
-        item,
-        task => String(task.pm).toLowerCase() === String(selectedPm).toLowerCase()
-      ));
-    }
-
-    if (selectedPhase !== 'All Phases') {
-      result = result.filter(item => projectHasTask(
-        item,
-        task => String(task.phase).toLowerCase() === String(selectedPhase).toLowerCase()
-      ));
-    }
-
-    if (selectedStatus !== 'All Statuses') {
-      const normalizedSelectedStatus = selectedStatus.toLowerCase();
-      if (normalizedSelectedStatus === 'due soon') {
-        result = result.filter(item => projectHasTask(
-          item,
-          task =>
-            String(task.baseStatus).toLowerCase() === 'planning' &&
-            String(task.condition).toLowerCase() === 'due soon'
-        ));
-      } else {
-        result = result.filter(item => item.projectStatus.toLowerCase() === normalizedSelectedStatus);
-      }
-    }
-
-    if (Array.isArray(projectScope)) {
-      result = result.filter(item => projectScope.includes(item.projectKey));
-    }
-
-    if (dateStart) {
-      result = result.filter(item => {
-        return projectHasTask(item, task => {
-          const strPlanStart = String(task.planStart);
-          if (!strPlanStart.includes('/')) return false;
-          const parts = strPlanStart.split('/');
-          if (parts.length === 3) {
-            const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
-            return itemDate >= new Date(dateStart);
-          }
-          return true;
-        });
-      });
-    }
-
-    if (dateEnd) {
-      result = result.filter(item => {
-        return projectHasTask(item, task => {
-          const strPlanEnd = String(task.planEnd);
-          if (!strPlanEnd.includes('/')) return false;
-          const parts = strPlanEnd.split('/');
-          if (parts.length === 3) {
-            const itemDate = new Date(parts[2], parts[1] - 1, parts[0]);
-            return itemDate <= new Date(dateEnd);
-          }
-          return true;
-        });
-      });
-    }
-
-    setFilteredProjects(result);
     setCurrentPage(1);
-  }, [searchQuery, dateStart, dateEnd, selectedPm, selectedPhase, selectedStatus, projectScope, projects]);
+  }, [filters, projects]);
 
   const totalPages = Math.ceil(filteredProjects.length / itemsPerPage) || 1;
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -335,16 +249,11 @@ const Project = ({
     selectedPm !== 'All PM' ||
     dateStart !== '' ||
     dateEnd !== '' ||
-    searchQuery.trim() !== '';
+    searchQuery.trim() !== '' ||
+    hasOtherActiveFilters;
 
   const handleResetFilter = () => {
-    setSelectedPhase('All Phases');
-    setSelectedStatus('All Statuses');
-    setProjectScope(null);
-    setSelectedPm('All PM');
-    setDateStart('');
-    setDateEnd('');
-    setSearchQuery('');
+    onResetFilters?.();
     setIsDatePopoverOpen(false);
   };
 
@@ -432,7 +341,7 @@ const Project = ({
           
           <button 
             className={`menu-item ${activeTab === 'projects' || activeTab === 'detail' ? 'active' : ''}`}
-            onClick={() => onNavigate && onNavigate('projects', 'All Statuses')}
+            onClick={() => onNavigate && onNavigate('projects')}
           >
             <FiFolder className="menu-icon" />
             <span className="menu-text">Projects List</span>
@@ -463,9 +372,9 @@ const Project = ({
             <FiSearch className="project-search-icon" />
             <input 
               type="text" 
-              placeholder="Search ID, project name, phase, or PM..." 
+              placeholder="Search project, task, Task ID, Project ID, PM, or PIC..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => updateFilter('searchQuery', e.target.value)}
               className="project-search-input"
             />
           </div>
@@ -509,7 +418,7 @@ const Project = ({
               <select
                 aria-label="Filter Phase"
                 value={selectedPhase}
-                onChange={(e) => setSelectedPhase(e.target.value)}
+                onChange={(e) => updateFilter('selectedPhase', e.target.value)}
                 className="pill-select-control"
               >
                 <option value="All Phases">Phase</option>
@@ -538,7 +447,7 @@ const Project = ({
                     <input
                       type="date"
                       value={dateStart}
-                      onChange={(e) => setDateStart(e.target.value)}
+                      onChange={(e) => updateFilter('dateStart', e.target.value)}
                       className="popover-date-input"
                     />
                   </div>
@@ -547,7 +456,7 @@ const Project = ({
                     <input
                       type="date"
                       value={dateEnd}
-                      onChange={(e) => setDateEnd(e.target.value)}
+                      onChange={(e) => updateFilter('dateEnd', e.target.value)}
                       className="popover-date-input"
                     />
                   </div>
@@ -556,8 +465,7 @@ const Project = ({
                       type="button"
                       className="popover-clear-date-btn"
                       onClick={() => {
-                        setDateStart('');
-                        setDateEnd('');
+                        onFiltersChange?.({ dateStart: '', dateEnd: '' });
                       }}
                     >
                       Hapus Tanggal
@@ -572,7 +480,7 @@ const Project = ({
               <select
                 aria-label="Filter PM"
                 value={selectedPm}
-                onChange={(e) => setSelectedPm(e.target.value)}
+                onChange={(e) => updateFilter('selectedPm', e.target.value)}
                 className="pill-select-control"
               >
                 <option value="All PM">PM</option>
@@ -589,8 +497,10 @@ const Project = ({
                 aria-label="Filter Status"
                 value={selectedStatus}
                 onChange={(e) => {
-                  setSelectedStatus(e.target.value);
-                  setProjectScope(null);
+                  onFiltersChange?.({
+                    selectedStatus: e.target.value,
+                    projectScope: null
+                  });
                 }}
                 className="pill-select-control"
               >
