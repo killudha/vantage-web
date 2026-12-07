@@ -39,7 +39,7 @@ export const AIDataTable = ({ visual, onOpenProject }) => {
               {rows.map((row, index) => (
                 <tr
                   key={`${row.projectId || row.taskId || row.label || index}-${index}`}
-                  onClick={() => row.projectId && onOpenProject && onOpenProject(row.projectId)}
+                  onClick={() => row.projectId && onOpenProject && onOpenProject(row.projectId, row.taskId, row.projectName)}
                   className={row.projectId ? 'ai-clickable-row' : ''}
                 >
                   {columns.map((column) => (
@@ -119,7 +119,7 @@ export const AIProjectCard = ({ visual, onOpenProject }) => {
         <p><strong>PM:</strong> {project.projectManager || '-'}</p>
         <p><strong>Progress:</strong> {project.progressPercent ?? 0}%</p>
       </div>
-      {project.projectId && <button type="button" onClick={() => onOpenProject(project.projectId)}>Open Project</button>}
+      {project.projectId && <button type="button" onClick={() => onOpenProject(project.projectId, '', project.projectName)}>Open Project</button>}
     </section>
   );
 };

@@ -65,7 +65,7 @@ const tools = [
     type: 'function',
     function: {
       name: 'searchProjects',
-      description: 'Search unique projects by name, ID, PM, status, phase, priority, commercial type, or highlight.',
+      description: 'Search unique projects. Project ID is a valid primary identifier and can be searched without a project name. Exact Project ID matches take priority over partial ID matches.',
       parameters: { type: 'object', properties: {
         projectName: { type: 'string' }, projectId: { type: 'string' },
         projectManager: { type: 'string' }, status: { type: 'string' },
@@ -78,7 +78,7 @@ const tools = [
     type: 'function',
     function: {
       name: 'getProjectDetails',
-      description: 'Get complete details for one specific project using project ID or project name.',
+      description: 'Get complete details and every task for one project. Prefer Project ID as the primary identifier; Project ID works without a project name and exact matches take priority.',
       parameters: { type: 'object', properties: {
         projectId: { type: 'string' }, projectName: { type: 'string' }
       } }
@@ -88,7 +88,7 @@ const tools = [
     type: 'function',
     function: {
       name: 'searchTasks',
-      description: 'Search individual task rows by task ID, task name, project, PM, PIC, status, phase, or plan dates.',
+      description: 'Search individual task rows. Task ID is a valid primary identifier and can be searched without a project name. Exact Task ID matches take priority and return the parent Project ID.',
       parameters: { type: 'object', properties: {
         taskId: { type: 'string' }, taskName: { type: 'string' }, projectId: { type: 'string' },
         projectName: { type: 'string' }, pic: { type: 'string' }, projectManager: { type: 'string' },
@@ -302,11 +302,35 @@ async function getNormalizedProjects(statusFilter = 'All', sourceFilter = 'All S
 }
 
 const valueOf = (row, key) => row && row[key] != null ? String(row[key]).trim() : '';
+const originalValueOf = (row, key, fallbackKey) => {
+  const value = row?.[key] ?? (fallbackKey ? row?.[fallbackKey] : undefined);
+  return value == null ? '' : String(value);
+};
 const uniqueProjectsFromTasks = (tasks) => summarizeProjects(tasks);
+const normalizeId = (value) => String(value ?? '').trim().toLowerCase();
+const partialProjectIdMatch = (value, needle) => {
+  const projectId = normalizeId(value);
+  const query = normalizeId(needle);
+  if (!projectId || !query) return false;
+  if (projectId.startsWith(`${query}-`)) return true;
+  if (query.includes('-') && projectId.startsWith(query)) return true;
+  const queryParts = query.split('-');
+  const projectParts = projectId.split('-');
+  return queryParts.length < projectParts.length &&
+    queryParts.every((part, index) => projectParts[index] === part);
+};
+const sortExactIdMatchesFirst = (items, needle, getId) => {
+  const normalizedNeedle = normalizeId(needle);
+  if (!normalizedNeedle) return items;
+  return [...items].sort((left, right) => {
+    const leftExact = normalizeId(getId(left)) === normalizedNeedle;
+    const rightExact = normalizeId(getId(right)) === normalizedNeedle;
+    return Number(rightExact) - Number(leftExact);
+  });
+};
 const projectRowMatches = (project, args = {}) => {
   const hay = [
     [project.projectName, args.projectName],
-    [project.projectId, args.projectId],
     [project.projectManager, args.projectManager],
     [project.projectStatus, args.status],
     [project.currentPhase, args.phase],
@@ -356,9 +380,9 @@ const projectToRecord = (project) => ({
   planEnd: valueOf(project.tasks.find((task) => task.computedStatus !== 'Completed') || project.tasks[project.tasks.length - 1], 'Plan End')
 });
 const taskToRecord = (task, project) => ({
-  taskId: valueOf(task, 'Task ID') || valueOf(task, 'taskId'),
+  taskId: originalValueOf(task, 'Task ID', 'taskId'),
   taskName: valueOf(task, 'Task / Step'),
-  projectId: valueOf(task, 'Project ID') || valueOf(task, 'projectId'),
+  projectId: originalValueOf(task, 'Project ID', 'projectId'),
   projectName: project ? project.projectName : valueOf(task, 'Project Name'),
   projectManager: task.projectManager,
   pic: task.pic,
@@ -370,7 +394,8 @@ const taskToRecord = (task, project) => ({
   actualEnd: valueOf(task, 'Actual End'),
   remarks: valueOf(task, 'Remarks') || valueOf(task, 'Remark'),
   backlog: valueOf(task, 'Backlog?'),
-  daysRemaining: task.daysRemaining
+  daysRemaining: task.daysRemaining,
+  parentProject: project ? projectToRecord(project) : null
 });
 
 const handlers = {
@@ -397,17 +422,36 @@ const handlers = {
   },
   searchProjects: async (args, source) => {
     const tasks = await getPortfolioData(source);
-    const projects = uniqueProjectsFromTasks(tasks).filter((p) => projectRowMatches(p, args)).map(projectToRecord);
-    return { success: true, count: projects.length, projects, tableKind: 'projects' };
+    let projects = uniqueProjectsFromTasks(tasks);
+    if (args.projectId) {
+      const exactMatches = projects.filter((project) =>
+        normalizeId(project.projectId) === normalizeId(args.projectId)
+      );
+      projects = exactMatches.length
+        ? exactMatches
+        : projects.filter((project) => partialProjectIdMatch(project.projectId, args.projectId));
+    } else {
+      projects = projects.filter((project) => projectRowMatches(project, args));
+    }
+    const records = projects.map(projectToRecord);
+    return { success: true, count: records.length, projects: records, tableKind: 'projects' };
   },
   getProjectDetails: async (args, source) => {
     const tasks = await getPortfolioData(source);
     let projects = uniqueProjectsFromTasks(tasks);
     projects = projects.filter((project) => {
-      if (args.projectId) return String(project.projectId).toLowerCase().includes(String(args.projectId).toLowerCase());
-      if (args.projectName) return String(project.projectName).toLowerCase().includes(String(args.projectName).toLowerCase());
+      if (args.projectId) return partialProjectIdMatch(project.projectId, args.projectId);
+      if (args.projectName) return String(project.projectName).toLowerCase().includes(String(args.projectName).trim().toLowerCase());
       return false;
     });
+    if (args.projectId) {
+      const exactProject = uniqueProjectsFromTasks(tasks).filter((project) =>
+        normalizeId(project.projectId) === normalizeId(args.projectId)
+      );
+      projects = exactProject.length
+        ? exactProject
+        : projects;
+    }
     if (projects.length === 0) return { success: true, count: 0, project: null };
     if (projects.length > 1) return { success: true, ambiguous: true, count: projects.length, projects: projects.map(projectToRecord) };
     const project = projects[0];
@@ -423,10 +467,10 @@ const handlers = {
   searchTasks: async (args, source) => {
     const tasks = await getPortfolioData(source);
     const projects = uniqueProjectsFromTasks(tasks);
-    const projectById = new Map(projects.map((project) => [project.projectId, project]));
-    const matched = tasks.filter((task) => {
+    const projectById = new Map(projects.map((project) => [normalizeId(project.projectId), project]));
+    let matched = tasks.filter((task) => {
       const checks = [
-        [valueOf(task, 'Task ID'), args.taskId],
+        [originalValueOf(task, 'Task ID', 'taskId'), args.taskId],
         [valueOf(task, 'Task / Step'), args.taskName],
         [valueOf(task, 'Project ID'), args.projectId],
         [valueOf(task, 'Project Name'), args.projectName],
@@ -437,9 +481,19 @@ const handlers = {
         [valueOf(task, 'Plan Start'), args.planStart],
         [valueOf(task, 'Plan End'), args.planEnd]
       ];
-      return checks.every(([value, needle]) => !needle || String(value).toLowerCase().includes(String(needle).toLowerCase()));
+      return checks.every(([value, needle]) => !needle || String(value).trim().toLowerCase().includes(String(needle).trim().toLowerCase()));
     });
-    const records = matched.map((task) => taskToRecord(task, projectById.get(valueOf(task, 'Project ID'))));
+    if (args.taskId) {
+      const exactTasks = tasks.filter((task) =>
+        normalizeId(originalValueOf(task, 'Task ID', 'taskId')) === normalizeId(args.taskId)
+      );
+      matched = exactTasks.length
+        ? exactTasks
+        : sortExactIdMatchesFirst(matched, args.taskId, (task) => originalValueOf(task, 'Task ID', 'taskId'));
+    }
+    const records = matched.map((task) =>
+      taskToRecord(task, projectById.get(normalizeId(originalValueOf(task, 'Project ID', 'projectId'))))
+    );
     return { success: true, count: records.length, tasks: records };
   },
   getDeadlineTasks: async (args, source) => {
@@ -565,6 +619,65 @@ const toolHandlers = {
   ...handlers
 };
 
+const extractIdentifiers = (message) => {
+  const taskIdPattern = /\b[A-Z0-9]+(?:-[A-Z0-9]+)*-T\d+\b/gi;
+  const taskIds = Array.from(new Set(
+    Array.from(String(message || '').matchAll(taskIdPattern), (match) => match[0])
+      .map((id) => id.trim())
+      .filter(Boolean)
+  ));
+  const withoutTaskIds = String(message || '').replace(taskIdPattern, (id) => ' '.repeat(id.length));
+  const projectIdPattern = /\b[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+\b/gi;
+  const projectIds = Array.from(new Set(
+    Array.from(withoutTaskIds.matchAll(projectIdPattern), (match) => match[0])
+      .map((id) => id.trim())
+      .filter(Boolean)
+  ));
+  return { projectIds, taskIds };
+};
+
+const lookupIdentifiers = async (message) => {
+  const identifiers = extractIdentifiers(message);
+  if (!identifiers.projectIds.length && !identifiers.taskIds.length) return [];
+
+  const tasks = await getPortfolioData('All Sources');
+  const projects = uniqueProjectsFromTasks(tasks);
+  const projectById = new Map(projects.map((project) => [normalizeId(project.projectId), project]));
+  const results = [];
+
+  identifiers.projectIds.forEach((projectId) => {
+    const project = projects.find((item) => normalizeId(item.projectId) === normalizeId(projectId));
+    results.push(project
+      ? {
+          success: true,
+          project: {
+            ...projectToRecord(project),
+            tasks: project.tasks.map((task) => taskToRecord(task, project))
+          }
+        }
+      : { success: true, count: 0, project: null, requestedProjectId: projectId, notFound: true });
+  });
+
+  identifiers.taskIds.forEach((taskId) => {
+    const matchingTasks = tasks.filter((task) =>
+      normalizeId(originalValueOf(task, 'Task ID', 'taskId')) === normalizeId(taskId)
+    );
+    const taskRecords = matchingTasks.map((task) => {
+      const parentProject = projectById.get(normalizeId(originalValueOf(task, 'Project ID', 'projectId')));
+      return taskToRecord(task, parentProject);
+    });
+    results.push({
+      success: true,
+      count: taskRecords.length,
+      tasks: taskRecords,
+      requestedTaskId: taskId,
+      notFound: taskRecords.length === 0
+    });
+  });
+
+  return results;
+};
+
 const buildStructuredResponse = (toolResults) => {
   const visuals = [];
   const actions = [];
@@ -610,6 +723,20 @@ const buildStructuredResponse = (toolResults) => {
         title: project.projectName || project.projectId,
         data: project
       });
+      if (Array.isArray(project.tasks) && project.tasks.length) {
+        visuals.push({
+          type: 'table',
+          title: 'Project Tasks',
+          columns: [
+            { key: 'taskId', label: 'Task ID' }, { key: 'taskName', label: 'Task' },
+            { key: 'phase', label: 'Phase' }, { key: 'pic', label: 'PIC' },
+            { key: 'status', label: 'Status' }, { key: 'planStart', label: 'Plan Start' },
+            { key: 'planEnd', label: 'Plan End' }, { key: 'actualStart', label: 'Actual Start' },
+            { key: 'actualEnd', label: 'Actual End' }, { key: 'remarks', label: 'Remarks' }
+          ],
+          rows: project.tasks
+        });
+      }
       visuals.push({
         type: 'timeline',
         title: `Timeline - ${project.projectName || project.projectId}`,
@@ -627,8 +754,11 @@ const buildStructuredResponse = (toolResults) => {
         title: 'Task Results',
         columns: [
           { key: 'taskId', label: 'Task ID' }, { key: 'taskName', label: 'Task' },
-          { key: 'projectName', label: 'Project' }, { key: 'pic', label: 'PIC' },
-          { key: 'status', label: 'Status' }, { key: 'planEnd', label: 'Plan End' }
+          { key: 'projectId', label: 'Project ID' }, { key: 'projectName', label: 'Project' },
+          { key: 'phase', label: 'Phase' }, { key: 'status', label: 'Status' },
+          { key: 'pic', label: 'PIC' }, { key: 'planStart', label: 'Plan Start' },
+          { key: 'planEnd', label: 'Plan End' }, { key: 'actualStart', label: 'Actual Start' },
+          { key: 'actualEnd', label: 'Actual End' }, { key: 'remarks', label: 'Remarks' }
         ],
         rows: result.tasks
       });
@@ -694,11 +824,13 @@ Today's date: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}.
 
 Rules:
 1. Use only the data provided by the dashboard tool. If information is missing, say it is not available. Never invent tasks, dates, project details, or PICs.
-2. For project-data questions, call 'getDashboardProjects' before answering. Match project names case-insensitively and tolerate minor typos. If multiple projects could match, ask which one.
-3. "Planning" means NOT STARTED: work has not begun. Never describe a Planning task or project as in progress, On Going, or being worked on. Keep the status word "Planning"; optionally clarify it in the user's language.
-4. OUTPUT FORMAT: Plain text without Markdown syntax, HTML, or code. The server will add validated tables and charts; do not invent visual values.
-5. Layout: first line is a short plain title, then a blank line, then one "Label: value" per line. A blank line may separate groups.
-6. For a GENERAL project progress question (for example, "how is project X going?"), answer in this order: project status -> current phase -> active task -> progress (x/y) -> next task -> timeline condition. Translate labels into the user's language. Use this Indonesian layout as a guide:
+2. Project ID is a primary project identifier; Task ID is a primary task identifier. When either appears in the user's message, use the verified identifier lookup result already supplied to you. These IDs are the exact original values from Master Timeline. Identifier lookups include the full matching records, regardless of the active dashboard source filter. Never require a Project Name when a Project ID or Task ID is available.
+3. A Project ID lookup includes every retrieved task for that exact Project ID. A Task ID lookup refers only to the exact matching task row; use its verified parent Project ID and project information for context. If the user asks for the other tasks or broader project context, call 'getProjectDetails' with that verified parent Project ID. Never invent, guess, or silently substitute a similarly named project or task. If the exact ID is not found, say so clearly.
+4. If the Master Timeline lookup reports a data-source error, report that error distinctly. Do not describe a data-source or AI provider failure as an ID not found.
+5. "Planning" means NOT STARTED: work has not begun. Never describe a Planning task or project as in progress, On Going, or being worked on. Keep the status word "Planning"; optionally clarify it in the user's language.
+6. OUTPUT FORMAT: Plain text without Markdown syntax, HTML, or code. The server will add validated tables and charts; do not invent visual values.
+7. Layout: first line is a short plain title, then a blank line, then one "Label: value" per line. A blank line may separate groups.
+8. For a GENERAL project progress question (for example, "how is project X going?"), answer in this order: project status -> current phase -> active task -> progress (x/y) -> next task -> timeline condition. Translate labels into the user's language. Use this Indonesian layout as a guide:
 Progress project <name>
 
 Status: <project status>
@@ -710,14 +842,14 @@ Progres: <x>/<y> task selesai
 Task berikutnya: <task> (<plan start> – <plan end>)
 Kondisi timeline: <condition>
 If there is no active task, say there is no active task and mention the next task. Keep dates in dd/mm/yyyy format.
-7. For a SPECIFIC question (such as whether a task has started, who the PIC is, or when it ends), answer that question directly in the first sentence, then add at most two short relevant context lines. Do not use the general progress template.
-8. Active tasks are only tasks whose status is "On Going". If there are none, state that there is no active task right now and mention the next task if available.
-9. Use the supplied project header as the source of truth for project counts and project lists by status. Do not recount. If a status list says "none", say no project currently has that status; do not say project data is unavailable.
-10. "Planning" is a status, never a phase. The phase is the Phase value from the data.
-11. Say "not available" only for a field genuinely missing for that specific project, never as a general fallback.
-12. Do not add a closing or footer line, including a statement that data was taken from the dashboard on a date.
-13. If any task's Plan End is earlier than its Plan Start, briefly note that the sheet dates look inconsistent; do not correct them.
-14. Reply in the user's language. If the tool reports an error or no data, state that directly.`;
+9. For a SPECIFIC question (such as whether a task has started, who the PIC is, or when it ends), answer that question directly in the first sentence, then add at most two short relevant context lines. Do not use the general progress template.
+10. Active tasks are only tasks whose status is "On Going". If there are none, state that there is no active task right now and mention the next task if available.
+11. Use the supplied project header as the source of truth for project counts and project lists by status. Do not recount. If a status list says "none", say no project currently has that status; do not say project data is unavailable.
+12. "Planning" is a status, never a phase. The phase is the Phase value from the data.
+13. Say "not available" only for a field genuinely missing for that specific project, never as a general fallback.
+14. Do not add a closing or footer line, including a statement that data was taken from the dashboard on a date.
+15. If any task's Plan End is earlier than its Plan Start, briefly note that the sheet dates look inconsistent; do not correct them.
+16. Reply in the user's language. If the tool reports an error or no data, state that directly.`;
 
     const toPlainText = (reply) => String(reply || '')
       .replace(/(^|\n)[ \t]*[*•] /g, '$1- ')
@@ -739,11 +871,79 @@ If there is no active task, say there is no active task and mention the next tas
     ];
 
     let retrievedProjects = [];
-    const toolResults = [];
+    let toolResults;
     let dataSourceError = null;
+    try {
+      toolResults = await lookupIdentifiers(message);
+    } catch (error) {
+      console.error('Error loading Master Timeline for identifier lookup:', error?.message || error);
+      return res.status(503).json({
+        success: false,
+        errorCode: 'DATA_SOURCE_UNAVAILABLE',
+        reply: 'Maaf, data proyek belum dapat dimuat dari Google Sheets saat ini. Silakan coba lagi beberapa saat.',
+        projectRefs: []
+      });
+    }
+
+    const mergeRetrievedProjects = (result) => {
+      let references = [];
+      if (Array.isArray(result?.projects)) {
+        references = result.projects.map((project) => ({
+          projectId: project.projectId,
+          projectName: project.projectName
+        }));
+      } else if (Array.isArray(result?.tasks)) {
+        references = result.tasks
+          .filter((task) => task.projectId)
+          .map((task) => ({
+            projectId: task.projectId,
+            projectName: task.projectName,
+            taskId: task.taskId
+          }));
+      } else if (result?.project?.projectId) {
+        references = [{
+          projectId: result.project.projectId,
+          projectName: result.project.projectName
+        }];
+      }
+      retrievedProjects = [...retrievedProjects, ...references]
+        .filter((reference, index, all) =>
+          all.findIndex((item) =>
+            normalizeId(item.projectId) === normalizeId(reference.projectId) &&
+            normalizeId(item.taskId) === normalizeId(reference.taskId)
+          ) === index
+        );
+    };
+
+    if (toolResults.length) {
+      const verifiedToolCalls = toolResults.map((result, index) => {
+        const isTaskResult = Array.isArray(result.tasks);
+        const identifier = isTaskResult ? result.requestedTaskId : result.project?.projectId || result.requestedProjectId;
+        const name = isTaskResult ? 'searchTasks' : 'getProjectDetails';
+        const argumentKey = isTaskResult ? 'taskId' : 'projectId';
+        return {
+          id: `verified_identifier_lookup_${index}`,
+          type: 'function',
+          function: { name, arguments: JSON.stringify({ [argumentKey]: identifier }) }
+        };
+      });
+      messages.push({
+        role: 'assistant',
+        content: '',
+        tool_calls: verifiedToolCalls
+      });
+      toolResults.forEach((result, index) => {
+        messages.push({
+          role: 'tool',
+          tool_call_id: verifiedToolCalls[index].id,
+          content: JSON.stringify(result)
+        });
+        mergeRetrievedProjects(result);
+      });
+    }
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const response = await groq.chat.completions.create({
+      const response = await (app.locals.groqClient || groq).chat.completions.create({
         model: TARGET_MODEL,
         messages,
         tools,
@@ -760,7 +960,10 @@ If there is no active task, say there is no active task and mention the next tas
         const projectRefs = retrievedProjects.filter((project) => {
           const id = String(project.projectId || '').trim().toLowerCase();
           const name = String(project.projectName || '').trim().toLowerCase();
-          return (id && normalizedMessage.includes(id)) || (name && normalizedMessage.includes(name));
+          const taskId = String(project.taskId || '').trim().toLowerCase();
+          return (id && normalizedMessage.includes(id)) ||
+            (name && normalizedMessage.includes(name)) ||
+            (taskId && normalizedMessage.includes(taskId));
         }).slice(0, 4);
         const structured = buildStructuredResponse(toolResults);
         return res.json({
@@ -784,31 +987,38 @@ If there is no active task, say there is no active task and mention the next tas
       for (const toolCall of toolCalls) {
         const name = toolCall.function.name;
         let args = {};
+        let argumentError = null;
         try {
           args = JSON.parse(toolCall.function.arguments || '{}');
-        } catch {
-          args = {};
+        } catch (error) {
+          argumentError = error;
         }
 
         const handler = toolHandlers[name];
-        const result = handler
-          ? await handler(args, source)
-          : { success: false, errorCode: 'UNKNOWN_TOOL', error: `Tool '${name}' tidak dikenal.` };
+        let result;
+        if (argumentError) {
+          result = { success: false, errorCode: 'INVALID_TOOL_ARGUMENTS', error: `Tool '${name}' arguments are invalid JSON.` };
+        } else if (!handler) {
+          result = { success: false, errorCode: 'UNKNOWN_TOOL', error: `Tool '${name}' tidak dikenal.` };
+        } else {
+          try {
+            result = await handler(args, source);
+          } catch (error) {
+            console.error(`Error executing assistant tool '${name}':`, error?.message || error);
+            result = {
+              success: false,
+              errorCode: 'DATA_SOURCE_UNAVAILABLE',
+              error: 'Master Timeline data source is unavailable.'
+            };
+          }
+        }
 
         toolResults.push(result);
 
-        if (result?.errorCode === 'DATA_SOURCE_UNAVAILABLE' || result?.success === false) {
+        if (result?.errorCode === 'DATA_SOURCE_UNAVAILABLE') {
           dataSourceError = result;
         }
-        if (Array.isArray(result?.projects)) {
-          retrievedProjects = result.projects;
-        }
-        if (result?.project?.projectId) {
-          retrievedProjects = [{
-            projectId: result.project.projectId,
-            projectName: result.project.projectName
-          }];
-        }
+        mergeRetrievedProjects(result);
 
         console.log(`🔧 Tool dipanggil: ${name}`, args);
 

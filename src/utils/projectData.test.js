@@ -98,6 +98,39 @@ test('searches project and task fields case-insensitively and combines filters',
   assert.equal(filtered.length, 1);
 });
 
+test('searches canonical sample Project IDs and Task IDs with whitespace and lowercase', () => {
+  const rows = [
+    makeTask('FD-01', 'One Bill', 'FD-01-T001', 'Mobilization'),
+    makeTask('CMP-01', 'Vantage', 'CMP-01-T007', 'Reporting'),
+    makeTask('MAH-01', 'TEST2', 'MAH-01-T001', 'Testing'),
+    makeTask('DAQAJ-01', 'Report Vantage', 'DAQAJ-01-T002', 'Report Allignment'),
+    makeTask('CMP2-01', 'SomethingWo', 'CMP2-01-T003', 'Implementation')
+  ];
+  const groups = groupProjectRows(rows);
+
+  const cases = [
+    [' fd-01 ', 'FD-01'],
+    ['cmp-01', 'CMP-01'],
+    [' mah-01 ', 'MAH-01'],
+    ['daqaj-01', 'DAQAJ-01'],
+    ['cmp2-01', 'CMP2-01'],
+    ['fd-01-t001', 'FD-01'],
+    [' CMP-01-T007 ', 'CMP-01'],
+    ['mah-01-t001', 'MAH-01'],
+    ['DAQAJ-01-T002', 'DAQAJ-01'],
+    ['cmp2-01-t003', 'CMP2-01']
+  ];
+
+  cases.forEach(([searchQuery, expectedProjectId]) => {
+    const result = filterProjectGroups(groups, { searchQuery });
+    assert.equal(result.length, 1);
+    assert.equal(result[0].projectId, expectedProjectId);
+  });
+
+  assert.equal(filterProjectGroups(groups, { searchQuery: 'ZZZ-99' }).length, 0);
+  assert.equal(filterProjectGroups(groups, { searchQuery: ' ' }).length, 5);
+});
+
 test('Due Soon returns each project once when any task is eligible', () => {
   const rows = [
     makeTask('P-01', 'Alpha', 'P-01-T001', 'Task one', {

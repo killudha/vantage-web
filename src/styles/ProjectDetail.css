@@ -304,6 +304,11 @@
   box-shadow: var(--shadow-card-hover);
 }
 
+.kanban-task-card.is-matched-task {
+  border-color: var(--vantage-blue);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18), var(--shadow-card-hover);
+}
+
 .task-card-top {
   display: flex;
   align-items: center;
@@ -368,14 +373,23 @@
   align-items: baseline;
   gap: 3px 6px;
   min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background-color: var(--bg-pill-soft);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.task-id-row span {
+  flex-shrink: 0;
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.35;
 }
 
 .task-id-row strong {
   min-width: 0;
-  color: var(--text-secondary);
+  color: var(--text-heading-blue);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -506,8 +520,17 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 12px;
+}
+
+.specs-modal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
 }
 
 .specs-modal-header h3 {
@@ -515,6 +538,12 @@
   font-weight: 800;
   color: var(--text-primary);
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.specs-task-id-row {
+  align-self: flex-start;
+  max-width: 100%;
 }
 
 .specs-modal-close-btn {

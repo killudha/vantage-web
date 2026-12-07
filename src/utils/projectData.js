@@ -2,7 +2,7 @@ const normalizeText = (value) => String(value ?? '').trim().replace(/\s+/g, ' ')
 
 const getProjectId = (row) => {
   const projectId = row?.projectId ?? row?.['Project ID'];
-  return projectId == null ? '' : String(projectId);
+  return projectId == null ? '' : String(projectId).trim();
 };
 
 const getProjectName = (row) => String(

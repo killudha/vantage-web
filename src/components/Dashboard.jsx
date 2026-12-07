@@ -403,8 +403,10 @@ const Dashboard = ({
 
     const mentionedProjects = scopedList
       .filter((project) => {
+        const projectId = normalizeProjectName(project.projectId);
         const name = normalizeProjectName(project.projectName);
-        return name.length >= 3 && normalizedQuery.includes(name);
+        return (projectId.length >= 2 && normalizedQuery.includes(projectId)) ||
+          (name.length >= 3 && normalizedQuery.includes(name));
       })
       .sort((a, b) => normalizeProjectName(b.projectName).length - normalizeProjectName(a.projectName).length)
       .filter((project, index, matches) => {
@@ -451,9 +453,14 @@ const Dashboard = ({
       setChatMessages((prev) => [...prev, botMsg]);
       if (shouldAutoOpen && response.data?.success === true) {
         const matchingRef = response.data.projectRefs?.find((ref) =>
-          String(ref.projectId || '') === String(mentionedProjects[0].projectId || '')
+          normalizeProjectName(ref.projectId) === normalizeProjectName(mentionedProjects[0].projectId)
         );
-        if (matchingRef) scheduleNavigation(mentionedProjects[0]);
+        if (matchingRef) {
+          scheduleNavigation({
+            ...mentionedProjects[0],
+            matchedTaskId: matchingRef.taskId || ''
+          });
+        }
       }
     } catch (error) {
       console.error('Error memanggil API Chat:', error);
@@ -881,9 +888,17 @@ const Dashboard = ({
                   const isNew = newMessageIds.has(msg.id);
                   const isBot = msg.sender === 'bot';
                   const projects = (msg.projectRefs || [])
-                    .map((ref) => projectById.get(String(ref.projectId || '').trim()) ||
-                      projectByName.get(normalizeProjectName(ref.projectName)))
-                    .filter(Boolean);
+                    .flatMap((ref) => {
+                      const projectId = String(ref.projectId || '').trim();
+                      if (!projectId) return [];
+                      const project = projectById.get(projectId);
+                      return [{
+                        ...(project || {}),
+                        projectId,
+                        projectName: project?.projectName || ref.projectName || projectId,
+                        matchedTaskId: ref.taskId || ''
+                      }];
+                    });
 
                   return (
                     <div
@@ -909,10 +924,17 @@ const Dashboard = ({
                         {isBot && Array.isArray(msg.visuals) && msg.visuals.length > 0 && (
                           <AIVisualRenderer
                             visuals={msg.visuals}
-                            onOpenProjectById={(projectId) => {
-                              const project = projectById.get(String(projectId).trim()) ||
-                                allProjects.find((item) => String(item.projectId).trim() === String(projectId).trim());
-                              if (project && onSelectProject) onSelectProject(project);
+                            onOpenProjectById={(projectId, taskId, projectName) => {
+                              const verifiedProjectId = String(projectId ?? '').trim();
+                              if (!verifiedProjectId || !onSelectProject) return;
+                              const project = projectById.get(verifiedProjectId) ||
+                                allProjects.find((item) => String(item.projectId).trim() === verifiedProjectId);
+                              onSelectProject({
+                                ...(project || {}),
+                                projectId: verifiedProjectId,
+                                projectName: project?.projectName || projectName || verifiedProjectId,
+                                matchedTaskId: taskId || ''
+                              });
                             }}
                           />
                         )}

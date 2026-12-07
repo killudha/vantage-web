@@ -24,6 +24,11 @@ import {
 
 const getTaskPic = (pic) => String(pic ?? '').trim() || 'Unassigned';
 
+const getTaskIdLabel = (taskId) => {
+  const id = String(taskId ?? '');
+  return id.trim() ? id : 'Task ID unavailable';
+};
+
 const truncateText = (value, maxLength) => {
   const text = String(value ?? '');
   return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
@@ -77,6 +82,7 @@ const ProjectDetail = ({
   const projectName =
     project?.projectName || project?.title || project?.rawData?.['Project Name'] || 'Project';
   const projectId = project?.projectId ?? project?.rawData?.['Project ID'];
+  const matchedTaskId = String(project?.matchedTaskId ?? '').trim();
   const projectPM = projectManager || project?.pm || 'PM NAME';
 
   useEffect(() => {
@@ -110,7 +116,7 @@ const ProjectDetail = ({
           const hasProjectId = projectId != null && String(projectId) !== '';
           const projectTasks = allData.filter((item) => {
             if (hasProjectId) {
-              return String(item['Project ID'] ?? '') === String(projectId);
+              return String(item['Project ID'] ?? '').trim() === String(projectId).trim();
             }
 
             const itemProjName = String(
@@ -380,6 +386,7 @@ const ProjectDetail = ({
                             key={task.taskId || index}
                             task={task}
                             dotClass={col.dotClass}
+                            highlighted={Boolean(matchedTaskId) && String(task.taskId).trim().toLowerCase() === matchedTaskId.toLowerCase()}
                             onOpenPopup={() => handleOpenPopup(task)}
                           />
                         ))
@@ -396,7 +403,13 @@ const ProjectDetail = ({
           <div className="specs-modal-overlay" onClick={() => setPopupTask(null)}>
             <div className="specs-modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="specs-modal-header">
-                <h3>{popupTask.title}</h3>
+                <div className="specs-modal-heading">
+                  <h3>{popupTask.title}</h3>
+                  <div className="task-id-row specs-task-id-row">
+                    <span>Task ID:</span>
+                    <strong>{getTaskIdLabel(popupTask.taskId)}</strong>
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="specs-modal-close-btn"
@@ -414,7 +427,6 @@ const ProjectDetail = ({
                 <p><strong>Complexity / Priority:</strong> {popupTask.priority}</p>
                 <p><strong>Segment:</strong> {popupTask.segment}</p>
                 <p><strong>Schedule:</strong> {popupTask.planStart} — {popupTask.planEnd}</p>
-                <p><strong>Task ID:</strong> {popupTask.taskId || 'Not provided'}</p>
                 <p><strong>Task / Step:</strong> {popupTask.title}</p>
                 <p><strong>Remarks:</strong> {popupTask.desc}</p>
               </div>
@@ -426,12 +438,12 @@ const ProjectDetail = ({
   );
 };
 
-const TaskCard = ({ task, dotClass, onOpenPopup }) => {
+const TaskCard = ({ task, dotClass, highlighted, onOpenPopup }) => {
   const taskPic = getTaskPic(task.pic);
   const remark = String(task.desc ?? '');
 
   return (
-    <div className="kanban-task-card">
+    <div className={`kanban-task-card${highlighted ? ' is-matched-task' : ''}`}>
       <div className="task-card-top">
         <div className="task-top-badges">
           <span className="task-category-pill">
@@ -446,7 +458,7 @@ const TaskCard = ({ task, dotClass, onOpenPopup }) => {
       <h4 className="task-title">{task.title}</h4>
       <div className="task-id-row">
         <span>Task ID:</span>
-        <strong>{task.taskId || 'Not provided'}</strong>
+        <strong>{getTaskIdLabel(task.taskId)}</strong>
       </div>
 
       <p className="task-desc" title={remark}>
